@@ -40,6 +40,10 @@ export const FinancePermissions = {
   BILL_READ: "finance.bill.read",
   BILL_MANAGE: "finance.bill.manage",
   TAX_MANAGE: "finance.tax.manage",
+  PAYMENT_READ: "finance.payment.read",
+  PAYMENT_PREPARE: "finance.payment.prepare",
+  PAYMENT_RELEASE: "finance.payment.release",
+  PAYOUTS_FREEZE: "finance.payouts.freeze",
 } as const;
 
 export const FinanceRoles = {
@@ -59,6 +63,7 @@ export const FinanceWorkflows = {
   EXPENSE_CLAIM: "finance.expense_claim",
   CASH_ADVANCE: "finance.cash_advance",
   BILL: "finance.bill",
+  PAYMENT_VOUCHER: "finance.payment_voucher",
 } as const;
 
 /**
@@ -166,6 +171,25 @@ export const DEFAULT_BILL_POLICY = {
   ],
 };
 
+/**
+ * Suggested payment-voucher policy (authority to pay, after the bill itself
+ * was approved): Finance Director; above GHS 100,000 also the Executive
+ * Director, with step-up.
+ */
+export const DEFAULT_PAYMENT_VOUCHER_POLICY = {
+  currency: "GHS",
+  bands: [
+    { upTo: "100000", steps: [step("Finance Director", "finance.spend.approve_fd", { scope: "global", slaHours: 48 })] },
+    {
+      upTo: null,
+      steps: [
+        step("Finance Director", "finance.spend.approve_fd", { scope: "global", slaHours: 48 }),
+        step("Executive Director", "finance.spend.approve_executive", { scope: "global", requireStepUp: true, slaHours: 72 }),
+      ],
+    },
+  ],
+};
+
 /** Cash advances follow the same DoA bands as spend requests. */
 export const DEFAULT_CASH_ADVANCE_POLICY = DEFAULT_SPEND_REQUEST_POLICY;
 
@@ -236,6 +260,15 @@ export function registerFinancePolicies(): void {
   definePermission({ key: P.BILL_READ, module: "finance", description: "View supplier bills and accounts payable" });
   definePermission({ key: P.BILL_MANAGE, module: "finance", description: "Enter and submit supplier bills" });
   definePermission({ key: P.TAX_MANAGE, module: "finance", description: "Confirm and change tax rates", stepUp: true });
+  definePermission({ key: P.PAYMENT_READ, module: "finance", description: "View payment vouchers, batches and payments" });
+  definePermission({ key: P.PAYMENT_PREPARE, module: "finance", description: "Prepare payment vouchers and payment batches" });
+  definePermission({
+    key: P.PAYMENT_RELEASE,
+    module: "finance",
+    description: "Release payment batches and confirm manual transfers (never batches or vouchers you prepared or approved)",
+    stepUp: true,
+  });
+  definePermission({ key: P.PAYOUTS_FREEZE, module: "finance", description: "Emergency stop: freeze all outgoing payments", stepUp: true });
 
   const scopes = ["global", "entity"] as const;
   defineRole({
@@ -252,21 +285,21 @@ export function registerFinancePolicies(): void {
     key: FinanceRoles.ACCOUNTANT,
     module: "finance",
     label: "Accountant / Finance Officer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.VENDOR_MANAGE, P.BILL_READ, P.BILL_MANAGE],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.VENDOR_MANAGE, P.BILL_READ, P.BILL_MANAGE, P.PAYMENT_READ, P.PAYMENT_PREPARE],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.TREASURER,
     module: "finance",
     label: "Treasurer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP, P.VENDOR_READ, P.VENDOR_VERIFY, P.VENDOR_BANK_APPROVE, P.BILL_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP, P.VENDOR_READ, P.VENDOR_VERIFY, P.VENDOR_BANK_APPROVE, P.BILL_READ, P.PAYMENT_READ, P.PAYMENT_RELEASE, P.PAYOUTS_FREEZE],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.AUDITOR,
     module: "finance",
     label: "External auditor (read-only; grant with an end date)",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.BILL_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.BILL_READ, P.PAYMENT_READ],
     scopeTypes: [...scopes],
   });
 
@@ -299,9 +332,10 @@ export function registerFinancePolicies(): void {
   defineWorkflow({ docType: FinanceWorkflows.EXPENSE_CLAIM, module: "finance", label: "Expense claim", resourceType: "expense_claim" });
   defineWorkflow({ docType: FinanceWorkflows.CASH_ADVANCE, module: "finance", label: "Cash advance", resourceType: "cash_advance" });
   defineWorkflow({ docType: FinanceWorkflows.BILL, module: "finance", label: "Supplier bill", resourceType: "bill" });
+  defineWorkflow({ docType: FinanceWorkflows.PAYMENT_VOUCHER, module: "finance", label: "Payment voucher", resourceType: "payment_voucher" });
 
   // Whoever enters suppliers and bills shouldn't also approve payment details
-  // (and, from the payments slice, release payments).
+  // or release payments.
   defineSodConflict(FinanceRoles.ACCOUNTANT, FinanceRoles.TREASURER, "entering suppliers and bills vs approving payment details and releasing payments");
 
   defineWorkflow({

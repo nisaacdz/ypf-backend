@@ -4,7 +4,7 @@ The general ledger of YPF Finance. Design: `../../../finance-management/`.
 Built on the platform core (`../core`). Outside this folder, import only
 `@/modules/finance/public` (or `@/modules/finance/routes` for the router).
 
-## What's here (Finance slices 1–4a: books, budgets and spend control, claims, advances, petty cash, suppliers and bills)
+## What's here (Finance slices 1–4b: books, budgets and spend control, claims, advances, petty cash, suppliers, bills and supplier payments)
 
 | Piece | Where | Guarantees |
 |---|---|---|
@@ -60,6 +60,20 @@ Default policies to activate (two different people, via `/api/v1/core/workflows/
 | **Bills** | `services/bills.ts` | Supplier invoice entry with lines and an invoice file (upload through `POST receipts`, which the AI can read). **Duplicate invoice numbers are refused** (unique index); look-alike invoices (same supplier and amount within a week) and missing invoice files need a justification and add a Finance review. Budget: draws down a linked spend request's commitments, and the rest is checked (shared `commitmentCoverage.ts`, now also used by claims). Approval chain `finance.bill` (DoA bands). On approval: **Dr expense lines, Cr 2100 accounts payable {vendor}**. Lines locked after submission (DB trigger). **AP aging** report by supplier: current / 1–30 / 31–60 / 61–90 / 90+. |
 | **SoD** | `policies.ts` | Role conflict accountant ↔ treasurer: whoever enters suppliers and bills shouldn't also approve payment details and release payments. |
 
+### Slice 4b: paying suppliers (vouchers, batches, Paystack Transfers, emergency stop)
+
+| Piece | Where | Guarantees |
+|---|---|---|
+| **Payment vouchers** | `services/payments.ts`, migration 0038 | Which approved bills of one supplier to pay, and how much of each (part payments allowed). Never more than is still owed **after other live vouchers** (bills locked while this is worked out). **WHT deducted per payment** at the bill's confirmed rate; the last payment on a bill takes whatever WHT is left, so rounding never drifts. Numbered `PV-GH-2026-000001`; approval chain `finance.payment_voucher` (`DEFAULT_PAYMENT_VOUCHER_POLICY`: Finance Director; above GHS 100,000 also the Executive Director with step-up). Items locked once submitted (DB trigger); vouchers are never deleted. |
+| **Batches** | same | Approved vouchers paid together from one source: **Paystack balance** (Paystack Transfers) or a **manual** bank/MoMo transfer. Every payee checked at creation (supplier active, payment details approved and out of cooling-off, a bank/MoMo code for Paystack). Each payment gets our reference `ypf_pay_<id>`. The batch is **fingerprinted** (payments, payees, amounts, references). Numbered `PB-GH-2026-000001`. |
+| **Release** | `releaseBatch` | Needs `finance.payment.release` + **fresh step-up**. **Never by** whoever prepared the batch or a voucher, approved a voucher (or was delegated for an approver), or entered one of its bills (also a DB check for the batch creator). **Two different releasers** above `dualReleaseAbove` (GHS 20,000 by default). Refused while payouts are frozen. The fingerprint is re-checked; a mismatch refuses the release and is audited in its own transaction. Each payee is re-checked and **held** (voucher back to approved, nothing sent) if the supplier was blocked, the payment details changed or are in cooling-off, or the bill was paid meanwhile. |
+| **Paystack Transfers** | `providers/payouts.ts` (pluggable; fake in tests) | Transfer recipients (`ghipss` banks, `mobile_money` MoMo) created once per approved payment method and cached; account numbers decrypted only for that call. Transfers from the balance in pesewas with our reference, so **retries can't pay twice** (Paystack refuses a reused reference). A payment is marked SENT **before** the call; a timeout leaves it SENT and the poll job asks Paystack by reference before trying again (up to `maxSendAttempts`, then FAILED). OTP-gated transfers stay SENT and flagged, never failed (a later OTP would move the money). |
+| **Webhooks** | `features/api/v1/webhooks`, `shared/middlewares/webhooks.ts` | `transfer.*` events go to Finance. **Only the reference is taken from the body**; the outcome comes from Paystack's verify endpoint. Duplicate webhooks are harmless. The signature is now checked over the **raw request bytes** (kept by the JSON parser for webhook routes only), fixing the old `JSON.stringify` caveat for every Paystack webhook. |
+| **Outcomes** | `completePayment`, `failPayment`, `reversePayment` | **Success:** Dr 2100 AP (gross, per bill, `{vendor}`) / Cr cash (net: 1105 Paystack clearing, or 1110 bank / 1120 MoMo for manual) / Cr 2400 WHT payable; bills become PAID or PARTIALLY_PAID; voucher PAID. Idempotent (one journal per payment). **Failure:** voucher back to approved for another batch (new reference). **Reversed after success:** the journal is reversed, bills reopened, voucher back to approved. **Manual transfers** are confirmed with the bank's reference by a releaser who didn't prepare or approve them (step-up). Payments are append-only, their amount/payee/reference never change, and finished payments only move SUCCESS → REVERSED (DB trigger). |
+| **Emergency stop** | `POST payouts/freeze` · `POST payouts/unfreeze` | Treasurers or the Finance Director can **freeze all outgoing payments** at once (step-up, reason, audited, event). While frozen nothing is released or sent; queued payments wait. **Only the Finance Director** (`finance.ledger.configure`) can unfreeze. |
+| **Jobs** | `jobs.ts` | `finance-payments-poll` every 5 min: sends anything left queued after a release, verifies transfers pending longer than `verifyAfterMinutes` (30). `finance-payments-digest` at 6pm: `finance.payments.daily_digest` event with the day's payments by status (for notifications). |
+| **Roles** | `policies.ts` | New permissions `finance.payment.{read,prepare,release}`, `finance.payouts.freeze`. Accountants prepare vouchers and batches; treasurers release, confirm manual transfers and can freeze; auditors read. |
+
 ## API (`/api/v1/finance`, `?entity=GH` by default)
 
 `POST setup` · `GET settings` · `PUT settings/revenue-sync-start-date` ·
@@ -76,6 +90,9 @@ Default policies to activate (two different people, via `/api/v1/core/workflows/
 `GET/POST vendors` · `GET vendors/:id` · `POST vendors/:id/{verify,block}` · `POST vendors/:id/payment-details` · `GET vendor-payment-changes` · `POST vendor-payment-details/:methodId/{approve,reject,reveal}` ·
 `GET tax-codes` · `POST tax-codes/:id/confirm` · `POST tax-codes/rates` ·
 `GET/POST bills` · `GET/PUT bills/:id` · `POST bills/:id/{submit,approve,reject,return,cancel}` · `GET reports/ap-aging?asOf=` ·
+`GET/POST payment-vouchers` · `GET payment-vouchers/:id` · `POST payment-vouchers/:id/{submit,approve,reject,return,cancel}` ·
+`GET/POST payment-batches` · `GET payment-batches/:id` · `POST payment-batches/:id/{release,cancel}` · `POST payments/:id/{confirm,fail}` (manual transfers) ·
+`GET payouts/status` · `POST payouts/{freeze,unfreeze}` · `PUT settings/payment-policy` ·
 `POST spend-requests/check` (preview, nothing saved) · `GET/POST spend-requests` · `GET/PUT spend-requests/:id` · `GET spend-requests/:id/availability` · `POST spend-requests/:id/{submit,approve,reject,return,cancel,close}`
 
 ## Going live
@@ -93,7 +110,10 @@ Default policies to activate (two different people, via `/api/v1/core/workflows/
 - **Paystack fees and settlements:** fees and bank settlements aren't posted yet; Paystack clearing (1105) grows until settlement sync is built.
 - **Older spend records:** existing `finance.expenditures` and the committee `budget_requests` aren't posted or migrated. Spend requests replace budget requests; claims, bills and payment vouchers (Finance slice 3) will consume commitments.
 - **Commitment consumption:** expense claims draw down commitments; supplier bills (slice 4) will too.
-- **Payments are recorded, not sent:** claims, advances and petty cash top-ups are paid outside the system and recorded; bills have no payment step yet. Payment vouchers, batches, WHT deduction at payment and Paystack/MoMo payouts are slice 4b.
+- **Only supplier bills are paid through the system:** claims, advances and petty cash top-ups are still paid outside it and recorded. Routing them through payment batches comes with HR payroll payouts.
+- **Paystack transfer fees** aren't posted (like collection fees); they show up when settlement sync is built.
+- **Before turning on Paystack payouts:** disable OTP for API transfers in the Paystack dashboard, whitelist the server IPs, and fund the balance. Remitting WHT to GRA (clearing 2400) is a manual journal until the tax-return slice.
+- **Possible-duplicate warnings at release** (same supplier and amount recently paid) aren't there yet; double payment is prevented structurally (amounts owed, one live payment per voucher, references).
 - **Advances at termination:** unretired advances should block final pay; that arrives with HR payroll.
 - **Budgets by month:** budgets are annual amounts; monthly phasing and virements between lines come later.
 - **Performance:** balances are summed from lines on demand. Add materialised balances and RLS policies on `fin.*` before data volume grows.

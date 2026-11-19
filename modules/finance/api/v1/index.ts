@@ -80,6 +80,26 @@ import {
   verifyVendor,
 } from "../../services/vendors";
 import { confirmTaxCode, listTaxCodes, newTaxRate } from "../../services/taxes";
+import {
+  DEFAULT_PAYMENT_POLICY,
+  PAYMENT_POLICY_SETTING,
+  cancelBatch,
+  cancelVoucher,
+  confirmManualPayment,
+  createBatch,
+  createVoucher,
+  decideVoucher,
+  failManualPayment,
+  getBatch,
+  getVoucher,
+  listBatches,
+  listVouchers as listPaymentVouchers,
+  payoutsFrozen,
+  releaseBatch,
+  setPayoutsFrozen,
+  submitVoucher,
+} from "../../services/payments";
+import { Payments } from "../../db/schema";
 import { apAging, cancelBill, createBill, decideBill, getBill, listBills, submitBill, updateBill } from "../../services/bills";
 import { ExpenseLines, ExpenseClaims, Receipts } from "../../db/schema";
 import { eq } from "drizzle-orm";
@@ -1309,6 +1329,215 @@ financeRouter.get(
   need(P.BILL_READ),
   validateQuery(z.object({ entity: z.string().optional(), asOf: DateStr.optional() })),
   wrap(async (req, res) => ok(res, await apAging((await entityOf(req)).id, (req.Query as { asOf?: string }).asOf ?? new Date().toISOString().slice(0, 10)))),
+);
+
+// ─── Payments ───────────────────────────────────────────────────────────────
+
+const Reason = z.object({ reason: z.string().trim().min(5).max(500) });
+const IdParam = validateParams(z.object({ id: z.uuid() }));
+
+financeRouter.get(
+  "/payouts/status",
+  need(P.PAYMENT_READ),
+  wrap(async (req, res) => {
+    const entity = await entityOf(req);
+    ok(res, { frozen: await payoutsFrozen(entity.id), policy: { ...DEFAULT_PAYMENT_POLICY, ...((await getSetting<object>(entity.id, PAYMENT_POLICY_SETTING)) ?? {}) } });
+  }),
+);
+
+financeRouter.post(
+  "/payouts/freeze",
+  need(P.PAYOUTS_FREEZE),
+  validateBody(Reason),
+  wrap(async (req, res) =>
+    ok(res, await setPayoutsFrozen((await entityOf(req)).id, true, (req.Body as { reason: string }).reason, actorFromRequest(req)), 200, "All outgoing payments are frozen"),
+  ),
+);
+
+// Unfreezing is a Finance Director decision (ledger configuration), not the treasurer's.
+financeRouter.post(
+  "/payouts/unfreeze",
+  need(P.LEDGER_CONFIGURE),
+  validateBody(Reason),
+  wrap(async (req, res) => ok(res, await setPayoutsFrozen((await entityOf(req)).id, false, (req.Body as { reason: string }).reason, actorFromRequest(req)), 200, "Payouts resumed")),
+);
+
+financeRouter.put(
+  "/settings/payment-policy",
+  need(P.LEDGER_CONFIGURE),
+  validateBody(
+    z.object({
+      dualReleaseAbove: Money,
+      verifyAfterMinutes: z.number().int().min(5).max(1440),
+      maxSendAttempts: z.number().int().min(1).max(10),
+      reason: z.string().trim().min(3).max(500),
+    }),
+  ),
+  wrap(async (req, res) => {
+    const { reason, ...policy } = req.Body as typeof DEFAULT_PAYMENT_POLICY & { reason: string };
+    await setSetting((await entityOf(req)).id, PAYMENT_POLICY_SETTING, policy, actorFromRequest(req), reason);
+    ok(res, policy);
+  }),
+);
+
+async function voucherFor(req: Request) {
+  const entity = await entityOf(req);
+  const v = await getVoucher((req.Params as { id: string }).id);
+  if (!v || v.entityId !== entity.id) throw new ApiError("Payment voucher not found", 404);
+  if ((await checkPermission(req, P.PAYMENT_READ, inEntity)).allowed) return v;
+  if (v.workflowInstanceId) {
+    const tasks = await listMyTasks(actorFromRequest(req), 500);
+    if (tasks.some((t) => t.instance.id === v.workflowInstanceId)) return v;
+  }
+  throw new ApiError("Payment voucher not found", 404);
+}
+
+const VoucherBody = z.object({
+  vendorId: z.uuid(),
+  purpose: z.string().trim().min(3).max(500),
+  items: z.array(z.object({ billId: z.uuid(), amount: Money.optional() }).strict()).min(1).max(100),
+});
+
+financeRouter.get(
+  "/payment-vouchers",
+  need(P.PAYMENT_READ),
+  validateQuery(z.object({ entity: z.string().optional(), status: z.string().max(30).optional(), vendorId: z.uuid().optional(), limit: z.coerce.number().int().min(1).max(500).optional() })),
+  wrap(async (req, res) => ok(res, await listPaymentVouchers({ ...(req.Query as object), entityId: (await entityOf(req)).id }))),
+);
+
+financeRouter.get("/payment-vouchers/:id", IdParam, wrap(async (req, res) => ok(res, await voucherFor(req))));
+
+financeRouter.post(
+  "/payment-vouchers",
+  need(P.PAYMENT_PREPARE),
+  idempotent(),
+  validateBody(VoucherBody),
+  wrap(async (req, res) => {
+    const v = await createVoucher((await entityOf(req)).id, req.Body as z.infer<typeof VoucherBody>, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVoucher(v.id), 201, "Draft payment voucher saved");
+  }),
+);
+
+financeRouter.post(
+  "/payment-vouchers/:id/submit",
+  need(P.PAYMENT_PREPARE),
+  IdParam,
+  wrap(async (req, res) => {
+    await voucherFor(req);
+    const v = await submitVoucher((req.Params as { id: string }).id, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVoucher(v.id), 200, v.status === "APPROVED" ? `${v.number} approved` : `${v.number} sent for approval`);
+  }),
+);
+
+financeRouter.post(
+  "/payment-vouchers/:id/cancel",
+  need(P.PAYMENT_PREPARE),
+  IdParam,
+  validateBody(Reason),
+  wrap(async (req, res) => {
+    await voucherFor(req);
+    ok(res, await cancelVoucher((req.Params as { id: string }).id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)));
+  }),
+);
+
+for (const [path, decision] of [["approve", "APPROVE"], ["reject", "REJECT"], ["return", "RETURN"]] as const) {
+  financeRouter.post(
+    `/payment-vouchers/:id/${path}`,
+    IdParam,
+    validateBody(z.object({ comment: z.string().trim().max(1000).optional() })),
+    wrap(async (req, res) => {
+      const v = await voucherFor(req);
+      const { voucher, outcome } = await decideVoucher(v.id, decision, (req.Body as { comment?: string }).comment, actorFromRequest(req), getAuthState(req), requestContextFrom(req));
+      if (outcome === "INVALIDATED") throw new ApiError("The voucher changed after it was submitted; it went back to draft.", 409, "INVALIDATED");
+      ok(res, await getVoucher(voucher.id), 200, outcome === "APPROVED" ? `${voucher.number} approved for payment` : outcome === "PENDING" ? "Approved; sent to the next approver" : `Voucher ${outcome.toLowerCase()}`);
+    }),
+  );
+}
+
+async function batchFor(req: Request) {
+  const entity = await entityOf(req);
+  const b = await getBatch((req.Params as { id: string }).id);
+  if (!b || b.entityId !== entity.id) throw new ApiError("Payment batch not found", 404);
+  return b;
+}
+
+const BatchBody = z
+  .object({ voucherIds: z.array(z.uuid()).min(1).max(200), rail: z.enum(["PAYSTACK", "MANUAL"]), sourceAccount: z.enum(["BANK", "MOMO"]).optional() })
+  .refine((b) => b.rail === "PAYSTACK" || !!b.sourceAccount, { message: "Manual batches need a sourceAccount", path: ["sourceAccount"] });
+
+financeRouter.get(
+  "/payment-batches",
+  need(P.PAYMENT_READ),
+  validateQuery(z.object({ entity: z.string().optional(), status: z.string().max(30).optional() })),
+  wrap(async (req, res) => ok(res, await listBatches((await entityOf(req)).id, (req.Query as { status?: string }).status))),
+);
+
+financeRouter.get("/payment-batches/:id", need(P.PAYMENT_READ), IdParam, wrap(async (req, res) => ok(res, await batchFor(req))));
+
+financeRouter.post(
+  "/payment-batches",
+  need(P.PAYMENT_PREPARE),
+  idempotent(),
+  validateBody(BatchBody),
+  wrap(async (req, res) => {
+    const b = await createBatch((await entityOf(req)).id, req.Body as z.infer<typeof BatchBody>, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getBatch(b.id), 201, `${b.number} ready for release${b.requiredReleasers > 1 ? " by two people" : ""}`);
+  }),
+);
+
+financeRouter.post(
+  "/payment-batches/:id/release",
+  need(P.PAYMENT_RELEASE),
+  IdParam,
+  wrap(async (req, res) => {
+    const b = await batchFor(req);
+    const r = await releaseBatch(b.id, actorFromRequest(req), getAuthState(req), requestContextFrom(req));
+    const msg = r.waitingForReleasers
+      ? "Signed; a second person must also release this batch"
+      : `${b.number} released${r.held.length ? `; ${r.held.length} payment(s) held for review` : ""}`;
+    ok(res, { batch: await getBatch(b.id), held: r.held }, 200, msg);
+  }),
+);
+
+financeRouter.post(
+  "/payment-batches/:id/cancel",
+  need(P.PAYMENT_PREPARE),
+  IdParam,
+  validateBody(Reason),
+  wrap(async (req, res) => {
+    const b = await batchFor(req);
+    await cancelBatch(b.id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getBatch(b.id));
+  }),
+);
+
+async function paymentInEntity(req: Request): Promise<string> {
+  const entity = await entityOf(req);
+  const [p] = await dbClient.db.select({ id: Payments.id, entityId: Payments.entityId }).from(Payments).where(eq(Payments.id, (req.Params as { id: string }).id));
+  if (!p || p.entityId !== entity.id) throw new ApiError("Payment not found", 404);
+  return p.id;
+}
+
+financeRouter.post(
+  "/payments/:id/confirm",
+  need(P.PAYMENT_RELEASE),
+  IdParam,
+  validateBody(z.object({ reference: z.string().trim().min(3).max(120) })),
+  wrap(async (req, res) => {
+    const id = await paymentInEntity(req);
+    ok(res, await confirmManualPayment(id, (req.Body as { reference: string }).reference, actorFromRequest(req), getAuthState(req), requestContextFrom(req)), 200, "Payment recorded and posted");
+  }),
+);
+
+financeRouter.post(
+  "/payments/:id/fail",
+  need(P.PAYMENT_RELEASE),
+  IdParam,
+  validateBody(Reason),
+  wrap(async (req, res) => {
+    const id = await paymentInEntity(req);
+    ok(res, await failManualPayment(id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)), 200, "Marked failed; the voucher can go in another batch");
+  }),
 );
 
 export default financeRouter;

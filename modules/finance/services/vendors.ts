@@ -21,7 +21,7 @@
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
-import { getFieldEncryptor, publishEvent, recordAuditEvent, type Actor, type RequestContext, type Tx } from "@/modules/core/public";
+import { getFieldEncryptor, publishEvent, recordAuditEvent, type Actor, type DbOrTx, type RequestContext, type Tx } from "@/modules/core/public";
 import { VendorPaymentMethods, Vendors } from "../db/schema";
 import { last4, NAME_MATCH_THRESHOLD, nameMatchScore, normaliseAccountNumber } from "../domain/payables";
 import { getAccountNameResolver } from "../providers/accountNames";
@@ -287,13 +287,18 @@ export async function revealPaymentNumber(methodId: string, reason: string, acto
  * The payment details a payment to this supplier would use right now, or
  * why it must be held. Payments (slice 4b) call this at release time.
  */
-export async function payoutTarget(vendorId: string, now = new Date()): Promise<{ ok: true; method: PaymentMethodRow } | { ok: false; reason: string }> {
-  const [v] = await dbClient.db.select().from(Vendors).where(eq(Vendors.id, vendorId));
+export async function payoutTarget(vendorId: string, now = new Date(), db: DbOrTx = dbClient.db): Promise<{ ok: true; method: PaymentMethodRow } | { ok: false; reason: string }> {
+  const [v] = await db.select().from(Vendors).where(eq(Vendors.id, vendorId));
   if (!v || v.status !== "ACTIVE") return { ok: false, reason: "VENDOR_NOT_ACTIVE" };
-  const [m] = await dbClient.db.select().from(VendorPaymentMethods).where(and(eq(VendorPaymentMethods.vendorId, vendorId), eq(VendorPaymentMethods.status, "ACTIVE")));
+  const [m] = await db.select().from(VendorPaymentMethods).where(and(eq(VendorPaymentMethods.vendorId, vendorId), eq(VendorPaymentMethods.status, "ACTIVE")));
   if (!m) return { ok: false, reason: "NO_PAYMENT_DETAILS" };
   if (!m.activeFrom || m.activeFrom.getTime() > now.getTime()) return { ok: false, reason: "COOLING_OFF" };
   return { ok: true, method: m };
+}
+
+/** Full account number for the payout rail only (never returned over HTTP). */
+export async function accountNumberForPayout(m: PaymentMethodRow): Promise<string> {
+  return getFieldEncryptor().decrypt(m.numberEnc, NUMBER_CONTEXT);
 }
 
 export async function getVendor(id: string) {

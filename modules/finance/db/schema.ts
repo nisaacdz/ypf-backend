@@ -815,3 +815,126 @@ export const BillLines = fin.table(
   },
   (t) => [uniqueIndex("bill_lines_order_unique").on(t.billId, t.lineNo)],
 );
+
+// ─── Payments ───────────────────────────────────────────────────────────────
+//
+// Payment voucher (what to pay, approved through the DoA chain)
+//   → batch (what leaves which account together; released with step-up,
+//     two releasers above a threshold, frozen by the kill switch)
+//   → one payment per voucher, sent through a rail (Paystack Transfers, or
+//     a manual bank transfer confirmed with its reference)
+//   → on success: Dr 2100 AP (gross), Cr bank (net), Cr 2400 WHT payable.
+export const PaymentVouchers = fin.table(
+  "payment_vouchers",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    number: text().unique(), // PV-GH-2026-000001
+    vendorId: uuid("vendor_id")
+      .notNull()
+      .references(() => Vendors.id, { onDelete: "restrict" }),
+    currency: text().notNull(),
+    gross: money("gross").notNull(),
+    wht: money("wht").notNull().default("0"),
+    net: money("net").notNull(),
+    purpose: text().notNull(),
+    // DRAFT | PENDING_APPROVAL | APPROVED | IN_BATCH | PAID | REJECTED | CANCELLED
+    status: text().notNull().default("DRAFT"),
+    workflowInstanceId: uuid("workflow_instance_id"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+  },
+  (t) => [index("payment_vouchers_status_idx").on(t.entityId, t.status)],
+);
+
+export const PaymentVoucherItems = fin.table(
+  "payment_voucher_items",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    voucherId: uuid("voucher_id")
+      .notNull()
+      .references(() => PaymentVouchers.id, { onDelete: "cascade" }),
+    billId: uuid("bill_id")
+      .notNull()
+      .references(() => Bills.id, { onDelete: "restrict" }),
+    gross: money("gross").notNull(),
+    wht: money("wht").notNull().default("0"),
+  },
+  (t) => [uniqueIndex("payment_voucher_items_unique").on(t.voucherId, t.billId)],
+);
+
+export const PaymentBatches = fin.table(
+  "payment_batches",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    number: text().unique(), // PB-GH-2026-000001
+    rail: text().notNull(), // PAYSTACK | MANUAL
+    sourceAccount: text("source_account").notNull(), // PAYSTACK_BALANCE | BANK | MOMO
+    total: money("total").notNull(),
+    count: integer().notNull(),
+    // Fingerprint of (voucher, payee details, amount) at creation; release re-checks it.
+    batchHash: text("batch_hash").notNull(),
+    // OPEN | RELEASING | RELEASED | CANCELLED
+    status: text().notNull().default("OPEN"),
+    createdBy: uuid("created_by").notNull(),
+    releasedBy: uuid("released_by").array().notNull().default(sql`'{}'::uuid[]`),
+    requiredReleasers: integer("required_releasers").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+  },
+);
+
+export const Payments = fin.table(
+  "payments",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id").notNull(),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => PaymentBatches.id, { onDelete: "restrict" }),
+    voucherId: uuid("voucher_id")
+      .notNull()
+      .references(() => PaymentVouchers.id, { onDelete: "restrict" }),
+    vendorId: uuid("vendor_id").notNull(),
+    paymentMethodId: uuid("payment_method_id").references(() => VendorPaymentMethods.id, { onDelete: "restrict" }),
+    amount: money("amount").notNull(), // net paid to the supplier
+    currency: text().notNull(),
+    rail: text().notNull(),
+    // Our idempotent reference at the provider: ypf_pay_<id>
+    providerReference: text("provider_reference").notNull().unique(),
+    providerTransferCode: text("provider_transfer_code"),
+    // QUEUED → SENT → SUCCESS (→ REVERSED); or HELD (pre-release check
+    // failed), FAILED, CANCELLED. Only QUEUED/SENT/SUCCESS hold the voucher.
+    status: text().notNull().default("QUEUED"),
+    holdReason: text("hold_reason"),
+    attempts: integer().notNull().default(0),
+    lastError: text("last_error"),
+    manualReference: text("manual_reference"),
+    journalEntryId: uuid("journal_entry_id"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("payments_status_idx").on(t.status, t.sentAt),
+    // A voucher can only be in one live payment at a time.
+    uniqueIndex("payments_one_live_per_voucher").on(t.voucherId).where(sql`status IN ('QUEUED', 'SENT', 'SUCCESS')`),
+  ],
+);
+
+/** Paystack transfer recipients, cached per approved payment method. */
+export const PayoutRecipients = fin.table("payout_recipients", {
+  paymentMethodId: uuid("payment_method_id")
+    .primaryKey()
+    .references(() => VendorPaymentMethods.id, { onDelete: "restrict" }),
+  recipientCode: text("recipient_code").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
