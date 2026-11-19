@@ -6,7 +6,7 @@ features) builds on. Design: `../../../platform-core/README.md`.
 **Rule:** outside this folder, import only from `@/modules/core/public`. ESLint
 (`no-restricted-imports`) blocks deep imports. Tests are exempt.
 
-## What's here (slices 1–2)
+## What's here (slices 1–3)
 
 | Piece | Files | Guarantees |
 |---|---|---|
@@ -17,11 +17,12 @@ features) builds on. Design: `../../../platform-core/README.md`.
 | **Idempotency** | `idempotency/` | `idempotent()` middleware: same key + same body replays the stored response, a different body gets 422, a request still in flight gets 409, and a 5xx releases the key. Scoped per user. Expired keys are purged daily. |
 | **Policy engine** | `policy/` | Permissions and roles defined in code. Role *assignments* are scoped data (`role @ global/entity/chapter/project/…`, with ABAC attributes and validity windows). Rules: `notCreator()`, `notPriorActor()`, `withinApprovalLimit()` (exact decimal compare, currency-checked). SoD conflicts are checked when a role is granted, and overriding one needs `core.sod.override`. No self-grants. Every grant and revoke is audited and emits an event. `ADMIN.SUPER_ADMIN` bridges to `core.security_admin` + `core.audit_viewer` for bootstrap. |
 | **RLS context** | `db/context.ts`, migration 0028 | `withActorContext(actor, scopes, fn)` sets transaction-local `app.actor_id` / `app.scopes`. SQL `core.has_scope(type, id)` (deny by default) and `core.current_actor_id()` are ready for module RLS policies. |
-| **API** | `api/v1` → `/api/v1/core` (entry: `@/modules/core/routes`) | Roles: `GET roles/catalog`, `GET roles/me`, `GET roles/assignments`, `POST roles/assignments` (Idempotency-Key, step-up), `POST roles/assignments/:id/revoke`. Audit: `GET audit/events`, `POST audit/verify`. MFA: `GET mfa/status`, `POST mfa/totp/enroll`, `POST mfa/totp/confirm`, `POST mfa/verify`, `POST mfa/recovery-codes/regenerate`, `POST mfa/factors/:id/disable`, `POST mfa/admin/:constituentId/reset`. Sessions: `GET sessions`, `POST sessions/:id/revoke`, `POST sessions/revoke-others`, `POST sessions/admin/:constituentId/revoke-all`. |
+| **API** | `api/v1` → `/api/v1/core` (entry: `@/modules/core/routes`) | Roles: `GET roles/catalog`, `GET roles/me`, `GET roles/assignments`, `POST roles/assignments` (Idempotency-Key, step-up), `POST roles/assignments/:id/revoke`. Audit: `GET audit/events`, `POST audit/verify`. MFA: `GET mfa/status`, `POST mfa/totp/enroll`, `POST mfa/totp/confirm`, `POST mfa/verify`, `POST mfa/recovery-codes/regenerate`, `POST mfa/factors/:id/disable`, `POST mfa/admin/:constituentId/reset`. Sessions: `GET sessions`, `POST sessions/:id/revoke`, `POST sessions/revoke-others`, `POST sessions/admin/:constituentId/revoke-all`. Workflows: `GET workflows/types`, `GET/POST workflows/policies`, `POST workflows/policies/:id/activate`, `GET workflows/tasks`, `GET workflows/instances/:id`, `POST workflows/instances/:id/cancel`, `GET/POST workflows/delegations`, `POST workflows/delegations/:id/revoke`. Approve/reject/return go through each module's own route (it supplies current facts to `decide()`). |
 | **Sessions** (slice 2) | `identity/sessions.ts`, migration 0029 | Every login creates a `core.auth_sessions` row whose id travels in the existing access-token cookie as `sid`. Every request checks the row (10 s in-process cache), so logout, password reset/change, admin "sign out everywhere" and MFA reset end access in every app that shares the `.ypfafrica.org` cookie. Sliding 3-day expiry, 30-day hard cap. Tokens issued before sessions existed still work, at AAL1 only. |
 | **Two-step sign-in (TOTP)** (slice 2) | `identity/totp.ts`, `identity/mfa.ts` | RFC 6238 TOTP (any authenticator app) with no new dependencies, tested against the RFC vectors. Secrets envelope-encrypted, ±30 s drift, replay blocked per factor, 10 single-use recovery codes stored as keyed hashes, 5 failures lock MFA for 15 min per person, email on every change. Admins can reset a lost device (`core.mfa.reset`, not on yourself). |
 | **Assurance & step-up** (slice 2) | `identity/assurance.ts`, `policy/engine.ts` | A session is AAL2 after MFA, until 30 min idle or 12 h. Permissions of `core`, `finance` and `hr` need AAL2 by default (`minAal` overrides). `stepUp: true` needs MFA within 5 min. Denials return 403 with `code: "MFA_REQUIRED"` or `"STEP_UP_REQUIRED"`, so the frontend can prompt and retry. |
-| **Jobs** | `jobs/` | Queues `core-outbox-drain` (every minute + on demand), `core-domain-event`, `core-audit-verify` (hourly), `core-idempotency-purge` (daily). |
+| **Approval workflows** (slice 3) | `workflow/`, migration 0030 | **Policies** (the Delegation-of-Authority matrix) are versioned JSON: amount bands in one currency, each band an ordered list of steps (`permission`, `scope: resource/global`, `minApprovers`, `requireStepUp`, `slaHours`, optional `when` conditions on facts). Drafts must be **activated by a different person** than the author. **Submitting** freezes the active version, the facts (amount, scope, creator…) and the resolved chain. **Approvers** are whoever the policy engine allows for that step's permission at that scope (limits, MFA included). **SoD:** the requester can't decide, and nobody decides twice on one request (a unique index); a delegate and their delegator count as one person. **Changed facts** at decision time invalidate the request. Reject/return need a reason. **Delegation** (≤ 60 days, optionally one permission) lets a deputy act with the absent approver's authority. Overdue steps are escalated every 15 min (`core.workflow.step_overdue`). Decisions are append-only. Events: `core.workflow.step_activated`, `core.workflow.completed`. |
+| **Jobs** | `jobs/` | Queues `core-outbox-drain` (every minute + on demand), `core-domain-event`, `core-audit-verify` (hourly), `core-idempotency-purge` (daily), `core-workflow-escalate` (every 15 min). |
 
 ## Using it from a module
 
@@ -48,6 +49,22 @@ await db.transaction(async (tx) => {
 await requestOutboxDrain();
 ```
 
+### Approvals from a module
+
+```ts
+defineWorkflow({ docType: "finance.payment_voucher", module: "finance", label: "Payment voucher", resourceType: "payment_voucher" });
+
+// submit (same tx as marking the PV "submitted")
+await submitForApproval({ docType: "finance.payment_voucher", resource: { id: pv.id },
+  facts: { amount: { value: pv.total, currency: "GHS" }, scope: { type: "project", id: pv.projectId }, createdBy: pv.createdBy },
+  actor }, tx);
+
+// approve route
+const outcome = await decide({ instanceId, decision: "APPROVE", currentFacts, actor, auth: getAuthState(req) }, tx);
+if (outcome.status === "APPROVED") await markPvApproved(tx, pv.id);
+if (outcome.status === "INVALIDATED") throw new ApiError("The voucher changed; resubmit it", 409);
+```
+
 ## Configuration
 
 `CORE_KEK_KEYS`, `CORE_KEK_ACTIVE`, `CORE_BLIND_INDEX_KEY`: see `.env.example`.
@@ -67,6 +84,6 @@ and production logs a warning at startup.
 1. **Passkeys (WebAuthn)** as a second MFA method (needs `@simplewebauthn/server`), and the UMS / Finance / HR frontend screens for the flow above.
 2. **OIDC provider** for apps outside `.ypfafrica.org`. Apps on YPF subdomains already share one sign-in through the parent-domain cookie.
 3. Password hardening: Argon2id rehash on login, breached-password check, per-account login throttling.
-4. **Workflow / approval engine**: multi-step approvals, delegation, escalation.
+4. Notifications for workflow events (subscribe to `core.workflow.*` and email or notify eligible approvers), and a UI for the DoA matrix.
 5. **AI gateway**: provider adapter, prompt registry, redaction, metering.
 6. Azure Key Vault `KeyEncryptionProvider`; off-site export of audit anchors; restricted DB roles; purge job for long-expired sessions.

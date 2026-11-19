@@ -17,10 +17,12 @@ import { CorePermissions } from "../../policy/corePolicies";
 import { getRequestSubject, requirePermission } from "../../policy/middleware";
 import { listPermissions, listRoles, requiredAal, SCOPE_TYPES, stepUpSeconds } from "../../policy/registry";
 import identityRouter from "./identity";
+import workflowsRouter from "./workflows";
 
 const coreRouter = Router();
 coreRouter.use(authenticate);
 coreRouter.use(identityRouter);
+coreRouter.use(workflowsRouter);
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) =>

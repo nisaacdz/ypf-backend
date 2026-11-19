@@ -14,12 +14,16 @@ export const CorePermissions = {
   AUDIT_VERIFY: "core.audit.verify",
   MFA_RESET: "core.mfa.reset",
   SESSIONS_REVOKE: "core.sessions.revoke",
+  APPROVAL_POLICY_READ: "core.approval_policy.read",
+  APPROVAL_POLICY_MANAGE: "core.approval_policy.manage",
+  WORKFLOW_READ_ALL: "core.workflow.read_all",
 } as const;
 
 export const CoreRoles = {
   SECURITY_ADMIN: "core.security_admin",
   GOVERNANCE_APPROVER: "core.governance_approver",
   AUDIT_VIEWER: "core.audit_viewer",
+  WORKFLOW_ADMIN: "core.workflow_admin",
 } as const;
 
 /**
@@ -76,6 +80,23 @@ export function registerCorePolicies(): void {
     stepUp: true,
   });
 
+  definePermission({
+    key: CorePermissions.APPROVAL_POLICY_READ,
+    module: "core",
+    description: "View approval policies (Delegation of Authority)",
+  });
+  definePermission({
+    key: CorePermissions.APPROVAL_POLICY_MANAGE,
+    module: "core",
+    description: "Draft and activate approval policies (activation needs a second person)",
+    stepUp: true,
+  });
+  definePermission({
+    key: CorePermissions.WORKFLOW_READ_ALL,
+    module: "core",
+    description: "View any approval request and its history",
+  });
+
   defineRole({
     key: CoreRoles.SECURITY_ADMIN,
     module: "core",
@@ -103,5 +124,17 @@ export function registerCorePolicies(): void {
     label: "Audit viewer",
     permissions: [CorePermissions.AUDIT_READ, CorePermissions.AUDIT_VERIFY],
     scopeTypes: ["global"],
+  });
+  defineRole({
+    key: CoreRoles.WORKFLOW_ADMIN,
+    module: "core",
+    label: "Approval policy administrator",
+    permissions: [
+      CorePermissions.APPROVAL_POLICY_READ,
+      CorePermissions.APPROVAL_POLICY_MANAGE,
+      CorePermissions.WORKFLOW_READ_ALL,
+    ],
+    scopeTypes: ["global"],
+    sensitive: true,
   });
 }

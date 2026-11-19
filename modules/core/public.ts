@@ -68,6 +68,20 @@ export { computeAal, hasFreshStepUp } from "./identity/assurance";
 export { getMfaStatus } from "./identity/mfa";
 export type { Aal, SessionAuthState } from "./identity/assurance";
 
+// Workflow / approval engine
+export { defineWorkflow, getWorkflow } from "./workflow/registry";
+export type { WorkflowDef } from "./workflow/registry";
+export {
+  submitForApproval,
+  decide,
+  cancelApproval,
+  listMyTasks,
+  getInstanceDetail,
+} from "./workflow/engine";
+export type { Decision as ApprovalDecision, DecideOutcome, SubmitInput } from "./workflow/engine";
+export type { WorkflowFacts, PolicyRules } from "./workflow/rules";
+export { getActivePolicy } from "./workflow/policies";
+
 // Wiring (used by app bootstrap only). The HTTP router lives in
 // "@/modules/core/routes" so this file never imports the auth middleware.
 export { registerCoreJobs } from "./jobs/register";

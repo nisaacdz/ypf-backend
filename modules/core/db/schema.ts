@@ -11,6 +11,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   bigint,
   index,
   integer,
@@ -305,3 +306,142 @@ export const MfaAttemptState = core.table("mfa_attempt_state", {
     .defaultNow()
     .notNull(),
 });
+
+// ─── Workflow / approval engine ─────────────────────────────────────────────
+//
+// Approval policies (the Delegation-of-Authority matrix) are versioned data.
+// A submission freezes the policy version, the facts it was judged on
+// (amount, scope, creator…) and the resulting chain of steps, so later
+// policy edits never change in-flight approvals.
+export const ApprovalPolicies = core.table(
+  "approval_policies",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    docType: text("doc_type").notNull(),
+    version: integer().notNull(),
+    rules: jsonb().notNull(),
+    status: text().notNull(), // DRAFT | ACTIVE | RETIRED
+    note: text(),
+    createdBy: uuid("created_by").references(() => Constituents.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    activatedBy: uuid("activated_by").references(() => Constituents.id, { onDelete: "set null" }),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("approval_policies_version_unique").on(t.docType, t.version),
+    uniqueIndex("approval_policies_one_active")
+      .on(t.docType)
+      .where(sql`status = 'ACTIVE'`),
+  ],
+);
+
+export const WorkflowInstances = core.table(
+  "workflow_instances",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    docType: text("doc_type").notNull(),
+    resourceType: text("resource_type").notNull(),
+    resourceId: text("resource_id").notNull(),
+    policyId: uuid("policy_id")
+      .notNull()
+      .references(() => ApprovalPolicies.id, { onDelete: "restrict" }),
+    facts: jsonb().$type<Record<string, unknown>>().notNull(),
+    factsHash: text("facts_hash").notNull(),
+    // PENDING | APPROVED | REJECTED | RETURNED | CANCELLED | INVALIDATED
+    status: text().notNull(),
+    currentStep: integer("current_step").notNull().default(0),
+    submittedBy: uuid("submitted_by").notNull(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).defaultNow().notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    outcomeReason: text("outcome_reason"),
+  },
+  (t) => [
+    uniqueIndex("workflow_instances_one_pending")
+      .on(t.docType, t.resourceId)
+      .where(sql`status = 'PENDING'`),
+    index("workflow_instances_resource_idx").on(t.resourceType, t.resourceId),
+    index("workflow_instances_submitter_idx").on(t.submittedBy, t.submittedAt),
+  ],
+);
+
+export const WorkflowSteps = core.table(
+  "workflow_steps",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    instanceId: uuid("instance_id")
+      .notNull()
+      .references(() => WorkflowInstances.id, { onDelete: "cascade" }),
+    stepIndex: integer("step_index").notNull(),
+    name: text().notNull(),
+    permission: text().notNull(),
+    scopeType: text("scope_type").notNull(),
+    scopeId: uuid("scope_id"),
+    minApprovers: integer("min_approvers").notNull().default(1),
+    requireStepUp: boolean("require_step_up").notNull().default(false),
+    slaHours: integer("sla_hours"),
+    // WAITING | ACTIVE | APPROVED | REJECTED | RETURNED | CANCELLED
+    status: text().notNull(),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    escalatedAt: timestamp("escalated_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("workflow_steps_order_unique").on(t.instanceId, t.stepIndex),
+    index("workflow_steps_active_idx")
+      .on(t.permission, t.status)
+      .where(sql`status = 'ACTIVE'`),
+    index("workflow_steps_due_idx")
+      .on(t.dueAt)
+      .where(sql`status = 'ACTIVE' AND escalated_at IS NULL`),
+  ],
+);
+
+export const WorkflowDecisions = core.table(
+  "workflow_decisions",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    instanceId: uuid("instance_id")
+      .notNull()
+      .references(() => WorkflowInstances.id, { onDelete: "cascade" }),
+    stepId: uuid("step_id")
+      .notNull()
+      .references(() => WorkflowSteps.id, { onDelete: "cascade" }),
+    decidedBy: uuid("decided_by").notNull(),
+    // Set when a delegate acted for someone who is away.
+    onBehalfOf: uuid("on_behalf_of"),
+    decision: text().notNull(), // APPROVE | REJECT | RETURN
+    comment: text(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    // Segregation of duties in the database: one decision per person per request.
+    uniqueIndex("workflow_decisions_one_per_person").on(t.instanceId, t.decidedBy),
+  ],
+);
+
+export const ApprovalDelegations = core.table(
+  "approval_delegations",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    delegatorId: uuid("delegator_id")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "cascade" }),
+    delegateId: uuid("delegate_id")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "cascade" }),
+    // null = every approval permission the delegator holds
+    permission: text(),
+    validFrom: timestamp("valid_from", { withTimezone: true }).defaultNow().notNull(),
+    validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+    reason: text().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("approval_delegations_delegate_idx")
+      .on(t.delegateId)
+      .where(sql`revoked_at IS NULL`),
+  ],
+);

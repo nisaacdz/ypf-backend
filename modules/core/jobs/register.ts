@@ -5,6 +5,7 @@ import { outboxWorker } from "../events/outboxWorker";
 import { verifySinceLastAnchor } from "../audit/auditLog";
 import { purgeExpiredIdempotencyKeys } from "../idempotency/middleware";
 import { isFieldEncryptionConfigured } from "../crypto";
+import { escalateOverdueSteps } from "../workflow/engine";
 import variables from "@/configs/env";
 
 /** Creates core queues, starts their workers and schedules recurring jobs. */
@@ -32,10 +33,16 @@ export async function registerCoreJobs(boss: PgBoss): Promise<void> {
     logger.info({ purged: n }, "Expired idempotency keys purged");
   });
 
+  await boss.work(CoreQueues.WORKFLOW_ESCALATE, { batchSize: 1 }, async () => {
+    const n = await escalateOverdueSteps();
+    if (n > 0) logger.info({ escalated: n }, "Overdue approval steps escalated");
+  });
+
   // Safety-net drain every minute (normal path: requestOutboxDrain after commit).
   await boss.schedule(CoreQueues.OUTBOX_DRAIN, "* * * * *", {}, { tz: "Africa/Accra" });
   await boss.schedule(CoreQueues.AUDIT_VERIFY, "15 * * * *", {}, { tz: "Africa/Accra" });
   await boss.schedule(CoreQueues.IDEMPOTENCY_PURGE, "45 3 * * *", {}, { tz: "Africa/Accra" });
+  await boss.schedule(CoreQueues.WORKFLOW_ESCALATE, "*/15 * * * *", {}, { tz: "Africa/Accra" });
 
   if (variables.app.isProduction && !isFieldEncryptionConfigured()) {
     logger.warn(

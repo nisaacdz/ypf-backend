@@ -4,4 +4,5 @@ export const CoreQueues = {
   DOMAIN_EVENT: "core-domain-event",
   AUDIT_VERIFY: "core-audit-verify",
   IDEMPOTENCY_PURGE: "core-idempotency-purge",
+  WORKFLOW_ESCALATE: "core-workflow-escalate",
 } as const;
