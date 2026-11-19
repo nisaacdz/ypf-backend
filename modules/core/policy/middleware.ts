@@ -23,6 +23,7 @@ import { ApiError } from "@/shared/types";
 import { actorFromRequest } from "../actor";
 import { subjectForActor } from "./assignments";
 import { evaluate, type Decision, type PolicyContext, type Subject } from "./engine";
+import { getAuthState } from "../identity/sessions";
 
 export type ContextResolver = (req: Request) => PolicyContext | Promise<PolicyContext>;
 
@@ -46,8 +47,19 @@ export async function checkPermission(
     getRequestSubject(req),
     resolve ? resolve(req) : Promise.resolve({}),
   ]);
-  return evaluate(subject, permission, ctx);
+  return evaluate(subject, permission, { ...ctx, auth: getAuthState(req) });
 }
+
+const DENIAL_MESSAGES: Record<string, { status: number; message: string }> = {
+  MFA_REQUIRED: {
+    status: 403,
+    message: "This needs two-step sign-in. Verify with your authenticator app to continue.",
+  },
+  STEP_UP_REQUIRED: {
+    status: 403,
+    message: "For your security, confirm it's you with your authenticator app to continue.",
+  },
+};
 
 export function requirePermission(permission: string, resolve?: ContextResolver) {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -55,11 +67,12 @@ export function requirePermission(permission: string, resolve?: ContextResolver)
       if (!req.User) return next(new ApiError("You are not logged in.", 401));
       const decision = await checkPermission(req, permission, resolve);
       if (!decision.allowed) {
+        const reason = decision.reason ?? "DENIED";
+        const known = DENIAL_MESSAGES[reason];
         return next(
-          new ApiError(
-            `You don't have permission to do this (${decision.reason ?? "DENIED"}).`,
-            403,
-          ),
+          known
+            ? new ApiError(known.message, known.status, reason)
+            : new ApiError(`You don't have permission to do this (${reason}).`, 403, reason),
         );
       }
       res.locals.policyDecision = decision;

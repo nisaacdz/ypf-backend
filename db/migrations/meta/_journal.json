@@ -204,6 +204,13 @@
       "when": 1795102500113,
       "tag": "0028_platform_core_functions",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795103623620,
+      "tag": "0029_auth_sessions_mfa",
+      "breakpoints": true
     }
   ]
 }

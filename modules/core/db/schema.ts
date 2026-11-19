@@ -208,3 +208,100 @@ export const RoleAssignments = core.table(
       .where(sql`revoked_at IS NULL`),
   ],
 );
+
+// ─── Sessions (server-side, revocable) ──────────────────────────────────────
+//
+// Each login creates a row; its id rides in the access token as `sid`.
+// Revoking the row ends the session on every app within the cache TTL
+// (seconds). The assurance level (AAL) is computed from mfa_verified_at and
+// idle time, never stored in the token, so step-up doesn't need a new token.
+export const AuthSessions = core.table(
+  "auth_sessions",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    constituentId: uuid("constituent_id")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    // Sliding expiry (moves with token refresh), capped by maxExpiresAt.
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    maxExpiresAt: timestamp("max_expires_at", { withTimezone: true }).notNull(),
+    mfaVerifiedAt: timestamp("mfa_verified_at", { withTimezone: true }),
+    mfaMethod: text("mfa_method"), // TOTP | RECOVERY_CODE
+    ip: text(),
+    userAgent: text("user_agent"),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokeReason: text("revoke_reason"),
+  },
+  (t) => [
+    index("auth_sessions_constituent_idx")
+      .on(t.constituentId)
+      .where(sql`revoked_at IS NULL`),
+    index("auth_sessions_expires_idx").on(t.expiresAt),
+  ],
+);
+
+// ─── MFA ────────────────────────────────────────────────────────────────────
+export const MfaFactors = core.table(
+  "mfa_factors",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    constituentId: uuid("constituent_id")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "cascade" }),
+    type: text().notNull(), // TOTP (WEBAUTHN later)
+    label: text().notNull(),
+    // Envelope-encrypted with context "core.mfa_factors.secret".
+    secretEnc: text("secret_enc").notNull(),
+    // Highest TOTP time-step accepted; blocks replay of a used code.
+    lastUsedStep: bigint("last_used_step", { mode: "number" }),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    index("mfa_factors_constituent_idx")
+      .on(t.constituentId)
+      .where(sql`disabled_at IS NULL`),
+  ],
+);
+
+export const MfaRecoveryCodes = core.table(
+  "mfa_recovery_codes",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    constituentId: uuid("constituent_id")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "cascade" }),
+    // Keyed hash (blind index) of the normalised code; plaintext never stored.
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("mfa_recovery_codes_hash_unique").on(t.constituentId, t.codeHash),
+  ],
+);
+
+/** Per-person MFA failure counter, so lockout survives new sessions. */
+export const MfaAttemptState = core.table("mfa_attempt_state", {
+  constituentId: uuid("constituent_id")
+    .primaryKey()
+    .references(() => Constituents.id, { onDelete: "cascade" }),
+  failedAttempts: integer("failed_attempts").default(0).notNull(),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});

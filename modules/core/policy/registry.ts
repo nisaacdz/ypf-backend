@@ -28,8 +28,29 @@ export interface PermissionDef {
   description: string;
   /** Extra ABAC checks that must all pass, e.g. notCreator(), withinApprovalLimit(). */
   rules?: PolicyRule[];
-  /** Requires a fresh step-up re-authentication (enforced once step-up ships). */
-  stepUp?: boolean;
+  /**
+   * Minimum authentication assurance. Defaults to 2 (MFA-verified session)
+   * for permissions of the core, finance and hr modules, otherwise 1.
+   */
+  minAal?: 1 | 2;
+  /**
+   * Requires a fresh MFA re-check: `true` = within 5 minutes, or a number of
+   * seconds. Implies AAL2.
+   */
+  stepUp?: boolean | number;
+}
+
+/** Modules whose permissions need an MFA-verified session by default. */
+export const AAL2_MODULES = new Set(["core", "finance", "hr"]);
+
+export function requiredAal(def: PermissionDef): 1 | 2 {
+  if (def.stepUp) return 2;
+  return def.minAal ?? (AAL2_MODULES.has(def.module) ? 2 : 1);
+}
+
+export function stepUpSeconds(def: PermissionDef): number | null {
+  if (!def.stepUp) return null;
+  return def.stepUp === true ? 300 : def.stepUp;
 }
 
 export interface RoleDef {

@@ -30,6 +30,7 @@ import {
 } from "@/modules/core/public";
 import { runDomainEventHandler } from "@/modules/core/events/outboxWorker";
 import { OutboxEvents } from "@/modules/core/db/schema";
+import { createSession, markMfaVerified } from "@/modules/core/identity/sessions";
 
 class Rollback extends Error {}
 
@@ -56,15 +57,20 @@ async function makeConstituent(label: string) {
   return c;
 }
 
-function cookieFor(c: { id: string; email: string | null }, roles: string[] = []) {
+/** Cookie for a fresh server-side session that has just passed MFA (AAL2 + step-up). */
+async function cookieFor(c: { id: string; email: string | null }, roles: string[] = []) {
+  const userId = randomUUID();
+  const session = await createSession({ constituentId: c.id, userId });
+  await dbClient.db.transaction((tx) => markMfaVerified(tx, session.id, "TOTP"));
   const token = encodeData(
     {
-      id: randomUUID(),
+      id: userId,
       constituentId: c.id,
       email: c.email ?? "",
       fullName: "Core Test",
       roles,
       profiles: ["ADMIN"],
+      sid: session.id,
     },
     { expiresIn: "1h" },
   );
@@ -256,8 +262,8 @@ describe("platform core: role assignments", () => {
   });
 
   it("serves the core API with policy checks", async () => {
-    const adminCookie = cookieFor(admin, ["ADMIN.SUPER_ADMIN"]);
-    const plainCookie = cookieFor(target);
+    const adminCookie = await cookieFor(admin, ["ADMIN.SUPER_ADMIN"]);
+    const plainCookie = await cookieFor(target);
 
     await request(server).get("/api/v1/core/roles/catalog").set("Cookie", plainCookie).expect(403);
     const catalog = await request(server).get("/api/v1/core/roles/catalog").set("Cookie", adminCookie).expect(200);

@@ -53,6 +53,21 @@ export { requirePermission, can, checkPermission, getRequestSubject } from "./po
 export { loadSubject, assignRole, revokeRole, revokeAllRoles } from "./policy/assignments";
 export { CorePermissions, CoreRoles } from "./policy/corePolicies";
 
-// Wiring (used by app bootstrap only)
+// Sessions, MFA, assurance (used by the shared auth middleware and modules)
+export {
+  attachAuthState,
+  createSession,
+  getAuthState,
+  getLiveSession,
+  revokeAllSessions,
+  revokeSession,
+  touchSession,
+} from "./identity/sessions";
+export type { SessionRow } from "./identity/sessions";
+export { computeAal, hasFreshStepUp } from "./identity/assurance";
+export { getMfaStatus } from "./identity/mfa";
+export type { Aal, SessionAuthState } from "./identity/assurance";
+
+// Wiring (used by app bootstrap only). The HTTP router lives in
+// "@/modules/core/routes" so this file never imports the auth middleware.
 export { registerCoreJobs } from "./jobs/register";
-export { default as coreRouter } from "./api/v1";

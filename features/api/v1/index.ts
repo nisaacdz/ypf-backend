@@ -29,7 +29,7 @@ import smsRouter from "./sms";
 import publicTeamRouter from "./public-team";
 import birthdaysRouter from "./birthdays";
 import { maintenanceGate } from "@/shared/middlewares/maintenance";
-import { coreRouter } from "@/modules/core/public";
+import { coreRouter } from "@/modules/core/routes";
 import { authenticateLax } from "@/shared/middlewares/auth";
 
 const apiRouter = Router();

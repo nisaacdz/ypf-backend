@@ -12,6 +12,8 @@ export const CorePermissions = {
   SOD_OVERRIDE: "core.sod.override",
   AUDIT_READ: "core.audit.read",
   AUDIT_VERIFY: "core.audit.verify",
+  MFA_RESET: "core.mfa.reset",
+  SESSIONS_REVOKE: "core.sessions.revoke",
 } as const;
 
 export const CoreRoles = {
@@ -61,11 +63,29 @@ export function registerCorePolicies(): void {
     description: "Run audit-chain verification",
   });
 
+  definePermission({
+    key: CorePermissions.MFA_RESET,
+    module: "core",
+    description: "Reset another person's two-step sign-in (lost device)",
+    stepUp: true,
+  });
+  definePermission({
+    key: CorePermissions.SESSIONS_REVOKE,
+    module: "core",
+    description: "Sign another person out of every session",
+    stepUp: true,
+  });
+
   defineRole({
     key: CoreRoles.SECURITY_ADMIN,
     module: "core",
     label: "Security administrator",
-    permissions: [CorePermissions.ROLES_READ, CorePermissions.ROLES_ASSIGN],
+    permissions: [
+      CorePermissions.ROLES_READ,
+      CorePermissions.ROLES_ASSIGN,
+      CorePermissions.MFA_RESET,
+      CorePermissions.SESSIONS_REVOKE,
+    ],
     scopeTypes: ["global"],
     sensitive: true,
   });

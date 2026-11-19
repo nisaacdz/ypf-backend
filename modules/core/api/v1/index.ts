@@ -15,10 +15,12 @@ import { idempotent } from "../../idempotency/middleware";
 import { assignRole, revokeRole } from "../../policy/assignments";
 import { CorePermissions } from "../../policy/corePolicies";
 import { getRequestSubject, requirePermission } from "../../policy/middleware";
-import { listPermissions, listRoles, SCOPE_TYPES } from "../../policy/registry";
+import { listPermissions, listRoles, requiredAal, SCOPE_TYPES, stepUpSeconds } from "../../policy/registry";
+import identityRouter from "./identity";
 
 const coreRouter = Router();
 coreRouter.use(authenticate);
+coreRouter.use(identityRouter);
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) =>
@@ -38,7 +40,8 @@ coreRouter.get(
         key: p.key,
         module: p.module,
         description: p.description,
-        stepUp: p.stepUp ?? false,
+        minAal: requiredAal(p),
+        stepUpSeconds: stepUpSeconds(p),
         ruleCount: p.rules?.length ?? 0,
       })),
       scopeTypes: SCOPE_TYPES,

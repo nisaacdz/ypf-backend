@@ -7,7 +7,8 @@
  *   2. covers the requested scope (a global grant covers everything), and
  *   3. passes every ABAC rule on the permission.
  */
-import { getPermission, getRole, type ScopeType } from "./registry";
+import { getPermission, getRole, requiredAal, stepUpSeconds, type ScopeType } from "./registry";
+import { hasFreshStepUp, type SessionAuthState } from "../identity/assurance";
 
 export interface Scope {
   type: ScopeType;
@@ -35,6 +36,12 @@ export interface PolicyContext {
   resource?: { createdBy?: string | null; [k: string]: unknown };
   /** Money involved, as a decimal string, for limit rules. */
   amount?: { value: string; currency: string };
+  /**
+   * Session assurance of the caller. When present (always, via
+   * requirePermission), MFA level and step-up freshness are enforced. Service
+   * code evaluating on behalf of an already-authorised request may omit it.
+   */
+  auth?: SessionAuthState;
   now?: Date;
 }
 
@@ -72,7 +79,16 @@ export function evaluate(subject: Subject, permission: string, ctx: PolicyContex
     const denial = (def.rules ?? [])
       .map((rule) => rule({ subject, grant, ctx }))
       .find((r) => r !== null);
-    if (!denial) return { allowed: true, reason: null, grant };
+    if (!denial) {
+      if (ctx.auth) {
+        if (ctx.auth.aal < requiredAal(def)) return { allowed: false, reason: "MFA_REQUIRED", grant };
+        const window = stepUpSeconds(def);
+        if (window !== null && !hasFreshStepUp(ctx.auth, window, now)) {
+          return { allowed: false, reason: "STEP_UP_REQUIRED", grant };
+        }
+      }
+      return { allowed: true, reason: null, grant };
+    }
     firstRuleDenial ??= denial;
   }
 

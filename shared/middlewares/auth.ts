@@ -1,10 +1,86 @@
 import { NextFunction, Request, Response } from "express";
-import { ApiError } from "../types";
+import { ApiError, type AuthenticatedUser } from "../types";
 import { decodeData, encodeData } from "../utils/jwt";
 import { AuthenticatedUserSchema } from "../validators";
 import type { GuardFunction } from "@/configs/authorizer";
 import * as authService from "../services/authService";
-import { getAccessCookieOptions } from "../utils/cookies";
+import {
+  getAccessCookieClearVariants,
+  getAccessCookieOptions,
+} from "../utils/cookies";
+import {
+  attachAuthState,
+  getLiveSession,
+  touchSession,
+  type SessionRow,
+} from "@/modules/core/public";
+
+type Resolution =
+  | { user: AuthenticatedUser; error?: undefined }
+  | { user?: undefined; error: ApiError };
+
+/**
+ * Validates the access-token cookie and, when the token carries a session id,
+ * the server-side session (core.auth_sessions). A revoked or expired session
+ * ends access everywhere. Implements the 30-minute sliding token refresh, and
+ * attaches the session's assurance level for the policy engine.
+ */
+async function resolveRequestUser(req: Request, res: Response): Promise<Resolution> {
+  const accessToken = req.cookies.access_token;
+  if (!accessToken) {
+    return { error: new ApiError("You are not logged in. Please log in to get access.", 401) };
+  }
+
+  const decoded = decodeData(accessToken, AuthenticatedUserSchema);
+  if (!decoded || !("valid" in decoded)) {
+    return { error: new ApiError("Invalid token. Please log in again.", 401) };
+  }
+
+  // exp was already checked by decodeData; drop it (and iat) from the user object.
+  const { exp, iat, ...user } = decoded.valid;
+  void exp;
+
+  let session: SessionRow | null = null;
+  if (user.sid) {
+    session = await getLiveSession(user.sid);
+    if (!session || session.constituentId !== user.constituentId) {
+      clearAccessCookie(res);
+      return {
+        error: new ApiError("Your session has ended. Please log in again.", 401, "SESSION_ENDED"),
+      };
+    }
+  }
+  // Assurance is computed from the session as it was before this request touches it.
+  attachAuthState(req, session);
+
+  const tokenAge = Math.floor(Date.now() / 1000) - iat;
+  const refreshThreshold = 30 * 60; // 30 minutes in seconds
+
+  if (tokenAge > refreshThreshold) {
+    try {
+      const fresh = await authService.loginWithUsername(user.email);
+      const refreshed: AuthenticatedUser = { ...fresh, sid: user.sid };
+      res.cookie(
+        "access_token",
+        encodeData(refreshed, { expiresIn: "3d" }),
+        getAccessCookieOptions(),
+      );
+      if (session) await touchSession(session, true);
+      return { user: refreshed };
+    } catch {
+      // If refresh fails, continue with the existing valid token.
+    }
+  }
+
+  if (session) void touchSession(session);
+  return { user };
+}
+
+function clearAccessCookie(res: Response) {
+  for (const options of getAccessCookieClearVariants()) {
+    res.clearCookie("access_token", options);
+  }
+}
 
 export async function authenticate(
   req: Request,
@@ -14,56 +90,13 @@ export async function authenticate(
   if (req.User) {
     return next();
   }
-
-  const accessToken = req.cookies.access_token;
-
-  if (!accessToken) {
-    return next(
-      new ApiError("You are not logged in. Please log in to get access.", 401),
-    );
-  }
-
-  const accessTokenDecodeResult = decodeData(
-    accessToken,
-    AuthenticatedUserSchema,
-  );
-
-  if (!accessTokenDecodeResult) {
-    return next(new ApiError("Invalid token. Please log in again.", 401));
-  }
-
-  if ("valid" in accessTokenDecodeResult) {
-    const { exp, iat, ...user } = accessTokenDecodeResult.valid;
-    const now = Math.floor(Date.now() / 1000);
-    const tokenAge = now - iat; // How long since token was issued
-    const refreshThreshold = 30 * 60; // 30 minutes in seconds
-
-    // Implement sliding window: refresh if token is older than 30 minutes
-    if (tokenAge > refreshThreshold) {
-      try {
-        const authenticatedUser = await authService.loginWithUsername(
-          user.email,
-        );
-
-        // Issue new token with 3-day expiry
-        const newAccessToken = encodeData(authenticatedUser, {
-          expiresIn: "3d",
-        });
-        res.cookie("access_token", newAccessToken, getAccessCookieOptions());
-
-        req.User = authenticatedUser;
-      } catch {
-        // If refresh fails, continue with existing valid token
-        req.User = user;
-      }
-    } else {
-      req.User = user;
-    }
-
+  try {
+    const result = await resolveRequestUser(req, res);
+    if (result.error) return next(result.error);
+    req.User = result.user;
     return next();
-  } else {
-    // Token is expired
-    return next(new ApiError("Invalid token. Please log in again.", 401));
+  } catch (err) {
+    return next(err);
   }
 }
 
@@ -76,57 +109,10 @@ export const authenticateLax = async (
     if (req.User) {
       return next();
     }
-
-    const accessToken = req.cookies.access_token;
-
-    if (!accessToken) {
-      return next(); // Lax mode: no token → continue without user
-    }
-
-    const accessTokenDecodeResult = decodeData(
-      accessToken,
-      AuthenticatedUserSchema,
-    );
-
-    if (!accessTokenDecodeResult) {
-      return next(); // invalid token → continue without user
-    }
-
-    if ("valid" in accessTokenDecodeResult) {
-      const { exp, iat, ...user } = accessTokenDecodeResult.valid;
-      const now = Math.floor(Date.now() / 1000);
-      const tokenAge = now - iat; // How long since token was issued
-      const refreshThreshold = 30 * 60; // 30 minutes in seconds
-
-      // Implement sliding window: refresh if token is older than 30 minutes
-      if (tokenAge > refreshThreshold) {
-        try {
-          const authenticatedUser = await authService.loginWithUsername(
-            user.email,
-          );
-
-          // Issue new token with 3-day expiry
-          const newAccessToken = encodeData(authenticatedUser, {
-            expiresIn: "3d",
-          });
-        res.cookie("access_token", newAccessToken, {
-          ...getAccessCookieOptions(),
-        });
-
-          req.User = authenticatedUser;
-        } catch {
-          // If refresh fails, continue with existing valid token
-          req.User = user;
-        }
-      } else {
-        req.User = user;
-      }
-
-      return next();
-    } else {
-      // Token is expired, continue without user in lax mode
-      return next();
-    }
+    if (!req.cookies.access_token) return next(); // Lax mode: no token → continue without user
+    const result = await resolveRequestUser(req, res);
+    if (result.user) req.User = result.user;
+    return next();
   } catch {
     return next();
   }

@@ -7,7 +7,7 @@ import path from "node:path";
 
 // ─── Modular-monolith boundaries ────────────────────────────────────────────
 // Code outside a module may only import that module's public interface
-// ("@/modules/<name>/public"). Inside a module, import its own files with
+// ("@/modules/<name>/public") or its HTTP entry ("@/modules/<name>/routes"). Inside a module, import its own files with
 // relative paths. See platform-core docs §1 "Module rules".
 const modulesDir = path.join(import.meta.dirname, "modules");
 const moduleNames = fs.existsSync(modulesDir)
@@ -28,7 +28,10 @@ const boundaryConfigs = [
         "error",
         {
           patterns: [
-            { group: ["@/modules/*/**", "!@/modules/*/public"], message: boundaryMessage },
+            {
+              group: ["@/modules/*/**", "!@/modules/*/public", "!@/modules/*/routes"],
+              message: boundaryMessage,
+            },
           ],
         },
       ],
@@ -42,7 +45,12 @@ const boundaryConfigs = [
         {
           patterns: [
             {
-              group: ["@/modules/*/**", "!@/modules/*/public", `!@/modules/${name}/**`],
+              group: [
+                "@/modules/*/**",
+                "!@/modules/*/public",
+                "!@/modules/*/routes",
+                `!@/modules/${name}/**`,
+              ],
               message: boundaryMessage,
             },
             {

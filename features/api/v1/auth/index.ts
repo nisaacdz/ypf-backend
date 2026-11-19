@@ -18,6 +18,13 @@ import {
 } from "./schemas";
 import { authenticate, authenticateLax } from "@/shared/middlewares/auth";
 import filesUpload from "@/shared/middlewares/multipart";
+import dbClient from "@/configs/db";
+import {
+  actorFromRequest,
+  requestContextFrom,
+  revokeAllSessions,
+  revokeSession,
+} from "@/modules/core/public";
 import { rateLimit } from "@/shared/middlewares/rateLimit";
 import {
   getAccessCookieOptions,
@@ -36,7 +43,10 @@ authRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { response, accessToken } =
-        await authHandler.loginWithUsernameAndPassword(req.Body);
+        await authHandler.loginWithUsernameAndPassword(
+          req.Body,
+          requestContextFrom(req),
+        );
 
       clearAccessTokenCookies(res);
       res.cookie("access_token", accessToken, getAccessCookieOptions());
@@ -69,6 +79,7 @@ authRouter.post(
     try {
       const { response, accessToken } = await authHandler.resetPassword(
         req.Body,
+        requestContextFrom(req),
       );
 
       clearAccessTokenCookies(res);
@@ -82,6 +93,14 @@ authRouter.post(
 );
 
 authRouter.post("/logout", async (req: Request, res: Response) => {
+  // req.User is set by the global authenticateLax when the cookie is valid.
+  if (req.User?.sid) {
+    try {
+      await revokeSession(req.User.sid, "logout", actorFromRequest(req), requestContextFrom(req));
+    } catch {
+      // Logging out must always succeed for the client; the cookie is cleared below.
+    }
+  }
   const { response } = await authHandler.logout();
 
   clearAccessTokenCookies(res);
@@ -174,6 +193,13 @@ authRouter.post(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const response = await authHandler.changePassword(req.User!, req.Body);
+      // Keep this session; sign the person out of every other one.
+      await dbClient.db.transaction((tx) =>
+        revokeAllSessions(tx, req.User!.constituentId, "password changed", actorFromRequest(req), {
+          exceptSessionId: req.User!.sid,
+          request: requestContextFrom(req),
+        }),
+      );
       res.status(200).json(response);
     } catch (error) {
       next(error);
