@@ -260,6 +260,13 @@
       "when": 1795110030829,
       "tag": "0036_finance_advances_petty_cash",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795111211839,
+      "tag": "0037_finance_vendors_bills",
+      "breakpoints": true
     }
   ]
 }

@@ -645,3 +645,173 @@ export const PettyCashCounts = fin.table("petty_cash_counts", {
   reviewNote: text("review_note"),
   journalEntryId: uuid("journal_entry_id"),
 });
+
+// ─── Vendors (suppliers) ────────────────────────────────────────────────────
+//
+// Payment details are the #1 fraud target, so they live in their own table:
+// encrypted (number_enc), searchable only by keyed hash (number_bidx), shown
+// as last-4, and every change is a request that a second person approves,
+// followed by a cooling-off period before any payment can use it.
+export const Vendors = fin.table(
+  "vendors",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    legalName: text("legal_name").notNull(),
+    tradingName: text("trading_name"),
+    kind: text().notNull(), // COMPANY | INDIVIDUAL | NGO | GOVERNMENT
+    tinEnc: text("tin_enc"),
+    tinBidx: text("tin_bidx"),
+    registrationNo: text("registration_no"),
+    email: text(),
+    phone: text(),
+    address: text(),
+    // GOODS | SERVICES | WORKS | RENT | EXEMPT (selects the withholding tax code)
+    whtCategory: text("wht_category").notNull().default("SERVICES"),
+    // PENDING_VERIFICATION | ACTIVE | BLOCKED
+    status: text().notNull().default("PENDING_VERIFICATION"),
+    createdBy: uuid("created_by").notNull(),
+    verifiedBy: uuid("verified_by"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    blockedReason: text("blocked_reason"),
+    notes: text(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("vendors_entity_name_idx").on(t.entityId, t.legalName),
+    uniqueIndex("vendors_tin_unique").on(t.entityId, t.tinBidx).where(sql`tin_bidx IS NOT NULL`),
+  ],
+);
+
+export const VendorPaymentMethods = fin.table(
+  "vendor_payment_methods",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    vendorId: uuid("vendor_id")
+      .notNull()
+      .references(() => Vendors.id, { onDelete: "restrict" }),
+    kind: text().notNull(), // BANK | MOMO
+    provider: text().notNull(), // bank name, or MTN / TELECEL / AIRTELTIGO
+    providerCode: text("provider_code"), // Paystack bank code
+    branch: text(),
+    accountName: text("account_name").notNull(),
+    numberEnc: text("number_enc").notNull(),
+    numberBidx: text("number_bidx").notNull(),
+    numberLast4: text("number_last4").notNull(),
+    // PENDING_APPROVAL | ACTIVE | REJECTED | RETIRED
+    status: text().notNull().default("PENDING_APPROVAL"),
+    requestedBy: uuid("requested_by").notNull(),
+    evidence: text(), // what the vendor sent (letter, email) — description only
+    resolvedName: text("resolved_name"), // from the payment provider's name check
+    nameMatchScore: numeric("name_match_score", { precision: 4, scale: 3 }),
+    riskFlags: jsonb("risk_flags"),
+    approvedBy: uuid("approved_by"),
+    verificationMethod: text("verification_method"), // CALLBACK | BANK_LETTER | IN_PERSON
+    verificationNote: text("verification_note"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    activeFrom: timestamp("active_from", { withTimezone: true }), // end of cooling-off
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("vendor_payment_methods_bidx_idx").on(t.numberBidx),
+    uniqueIndex("vendor_payment_methods_one_active").on(t.vendorId).where(sql`status = 'ACTIVE'`),
+    uniqueIndex("vendor_payment_methods_one_pending").on(t.vendorId).where(sql`status = 'PENDING_APPROVAL'`),
+  ],
+);
+
+// ─── Tax codes ──────────────────────────────────────────────────────────────
+// Rates are configuration (never hard-coded) and effective-dated. Seeded
+// codes start INACTIVE until the Finance Director confirms current GRA rates.
+export const TaxCodes = fin.table(
+  "tax_codes",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    code: text().notNull(),
+    name: text().notNull(),
+    type: text().notNull(), // WHT | VAT
+    category: text(), // for WHT: GOODS | SERVICES | WORKS | RENT
+    ratePercent: numeric("rate_percent", { precision: 7, scale: 4 }).notNull(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    effectiveFrom: date("effective_from", { mode: "string" }).notNull(),
+    effectiveTo: date("effective_to", { mode: "string" }),
+    active: boolean().notNull().default(false),
+    confirmedBy: uuid("confirmed_by"),
+    note: text(),
+  },
+  (t) => [uniqueIndex("tax_codes_code_unique").on(t.entityId, t.code, t.effectiveFrom)],
+);
+
+// ─── Bills (supplier invoices) ──────────────────────────────────────────────
+export const Bills = fin.table(
+  "bills",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    number: text().unique(), // BL-GH-2026-000001, at submission
+    vendorId: uuid("vendor_id")
+      .notNull()
+      .references(() => Vendors.id, { onDelete: "restrict" }),
+    vendorInvoiceNo: text("vendor_invoice_no").notNull(),
+    invoiceDate: date("invoice_date", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    currency: text().notNull(),
+    total: money("total").notNull(),
+    whtTaxCodeId: uuid("wht_tax_code_id").references(() => TaxCodes.id, { onDelete: "restrict" }),
+    whtAmount: money("wht_amount").notNull().default("0"),
+    amountPaid: money("amount_paid").notNull().default("0"),
+    spendRequestId: uuid("spend_request_id").references(() => SpendRequests.id, { onDelete: "restrict" }),
+    documentReceiptId: uuid("document_receipt_id").references(() => Receipts.id, { onDelete: "restrict" }),
+    // DRAFT | PENDING_APPROVAL | APPROVED | PARTIALLY_PAID | PAID | REJECTED | CANCELLED
+    status: text().notNull().default("DRAFT"),
+    overBudget: boolean("over_budget").notNull().default(false),
+    flags: jsonb(),
+    justification: text(),
+    workflowInstanceId: uuid("workflow_instance_id"),
+    journalEntryId: uuid("journal_entry_id"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+  },
+  (t) => [
+    // The same supplier invoice can only be entered once.
+    uniqueIndex("bills_vendor_invoice_unique")
+      .on(t.vendorId, sql`lower(vendor_invoice_no)`)
+      .where(sql`status NOT IN ('CANCELLED', 'REJECTED')`),
+    index("bills_due_idx").on(t.entityId, t.status, t.dueDate),
+  ],
+);
+
+export const BillLines = fin.table(
+  "bill_lines",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    billId: uuid("bill_id")
+      .notNull()
+      .references(() => Bills.id, { onDelete: "cascade" }),
+    lineNo: integer("line_no").notNull(),
+    description: text().notNull(),
+    amount: money("amount").notNull(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    fundId: uuid("fund_id").references(() => Funds.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    eventId: uuid("event_id").references(() => Events.id, { onDelete: "restrict" }),
+    chapterId: uuid("chapter_id").references(() => Chapters.id, { onDelete: "restrict" }),
+    committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
+    departmentId: uuid("department_id"),
+  },
+  (t) => [uniqueIndex("bill_lines_order_unique").on(t.billId, t.lineNo)],
+);

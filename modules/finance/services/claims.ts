@@ -31,8 +31,9 @@ import {
   type SessionAuthState,
   type Tx,
 } from "@/modules/core/public";
-import { Accounts, CashAdvances, Commitments, ExpenseClaims, ExpenseLines, Receipts, SpendRequestLines, SpendRequests } from "../db/schema";
-import { ADVANCE_SOURCE, finishIfRetired, outstanding } from "./advances";
+import { Accounts, CashAdvances, ExpenseClaims, ExpenseLines, Receipts, SpendRequests } from "../db/schema";
+import { finishIfRetired, outstanding } from "./advances";
+import { allocate, consume, openCommitmentsFor, type Coverage } from "./commitmentCoverage";
 import { BUDGET_DIMS, type DimValues } from "../domain/budget";
 import { DEFAULT_CLAIM_POLICY, evaluateClaimPolicy, type ClaimPolicyResult, type ClaimPolicySettings, type LineForPolicy } from "../domain/claimPolicy";
 import { validateJournalLines } from "../domain/journal";
@@ -229,49 +230,9 @@ export async function evaluateClaim(db: Tx | typeof dbClient.db, claim: ClaimRow
 
 // ─── Budget coverage ────────────────────────────────────────────────────────
 
-interface Coverage {
-  /** Commitment consumption per commitment id. */
-  draws: Map<string, bigint>;
-  /** Parts of lines not covered by the spend request, for a budget check. */
-  uncovered: { accountId: string; amount: string; dims: DimValues }[];
-}
-
-const sameDims = (a: DimValues, b: DimValues) => BUDGET_DIMS.every((d) => (a[d] ?? null) === (b[d] ?? null));
-
 async function coverage(db: Tx | typeof dbClient.db, claim: ClaimRow, lines: ClaimLineRow[]): Promise<Coverage> {
-  const draws = new Map<string, bigint>();
-  const uncovered: Coverage["uncovered"] = [];
-  const commitments = claim.spendRequestId
-    ? await db
-        .select({ c: Commitments })
-        .from(Commitments)
-        .innerJoin(SpendRequestLines, eq(Commitments.sourceId, SpendRequestLines.id))
-        .where(and(eq(SpendRequestLines.requestId, claim.spendRequestId), eq(Commitments.status, "OPEN")))
-    : claim.advanceId
-      ? (
-          await db
-            .select()
-            .from(Commitments)
-            .where(and(eq(Commitments.sourceType, ADVANCE_SOURCE), eq(Commitments.sourceId, claim.advanceId), eq(Commitments.status, "OPEN")))
-        ).map((c) => ({ c }))
-      : [];
-  const remaining = new Map(commitments.map(({ c }) => [c.id, toUnits(normalise(c.amount)) - toUnits(normalise(c.consumed))]));
-  for (const l of lines) {
-    let left = toUnits(normalise(l.amount));
-    for (const { c } of commitments) {
-      if (left === 0n) break;
-      if (c.accountId !== l.accountId || !sameDims(c, l)) continue;
-      const avail = remaining.get(c.id)!;
-      const take = avail < left ? avail : left;
-      if (take > 0n) {
-        draws.set(c.id, (draws.get(c.id) ?? 0n) + take);
-        remaining.set(c.id, avail - take);
-        left -= take;
-      }
-    }
-    if (left > 0n) uncovered.push({ accountId: l.accountId, amount: fromUnits(left), dims: Object.fromEntries(BUDGET_DIMS.map((d) => [d, l[d]])) });
-  }
-  return { draws, uncovered };
+  const commitments = await openCommitmentsFor(db, { spendRequestId: claim.spendRequestId, advanceId: claim.advanceId });
+  return allocate(commitments, lines.map((l) => ({ ...l, amount: normalise(l.amount) })));
 }
 
 async function budgetCheck(db: Tx | typeof dbClient.db, claim: ClaimRow, cov: Coverage, date: string): Promise<AvailabilityResult | null> {
@@ -373,16 +334,7 @@ async function approveClaim(tx: Tx, c: ClaimRow, lines: ClaimLineRow[], actor: A
   const cov = await coverage(tx, c, lines);
   enforceBudget(await budgetCheck(tx, c, cov, today));
 
-  for (const [commitmentId, units] of cov.draws) {
-    await tx
-      .update(Commitments)
-      .set({
-        consumed: sql`${Commitments.consumed} + ${fromUnits(units)}::numeric`,
-        status: sql`CASE WHEN ${Commitments.consumed} + ${fromUnits(units)}::numeric >= ${Commitments.amount} THEN 'CLOSED' ELSE 'OPEN' END`,
-        closedAt: sql`CASE WHEN ${Commitments.consumed} + ${fromUnits(units)}::numeric >= ${Commitments.amount} THEN now() ELSE NULL END`,
-      })
-      .where(eq(Commitments.id, commitmentId));
-  }
+  await consume(tx, cov.draws);
 
   const [payable] = await tx.select().from(Accounts).where(and(eq(Accounts.entityId, c.entityId), eq(Accounts.code, POSTING_ACCOUNTS.CLAIMS_PAYABLE)));
   if (!payable) throw new ApiError("Account 2150 (claims payable) is missing; run the ledger setup again", 500);

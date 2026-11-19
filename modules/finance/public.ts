@@ -17,7 +17,9 @@ export {
   DEFAULT_BUDGET_POLICY,
   DEFAULT_EXPENSE_CLAIM_POLICY,
   DEFAULT_CASH_ADVANCE_POLICY,
+  DEFAULT_BILL_POLICY,
 } from "./policies";
+export { payoutTarget } from "./services/vendors";
 export { postSystemJournal, reverseJournal } from "./services/journals";
 export type { SystemJournalInput } from "./services/journals";
 export { getEntityByCode, ensureEntity, setupLedger, YPF_GHANA } from "./services/setup";

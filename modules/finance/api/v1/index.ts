@@ -66,7 +66,21 @@ import {
   submitAdvance,
 } from "../../services/advances";
 import { acceptCount, countCash, createFloat, floatSummary, listFloats, listVouchers, recordVoucher, topUpFloat } from "../../services/pettyCash";
-import { PettyCashCounts, PettyCashFunds } from "../../db/schema";
+import { PettyCashCounts, PettyCashFunds, VendorPaymentMethods, Vendors } from "../../db/schema";
+import {
+  approvePaymentMethod,
+  blockVendor,
+  createVendor,
+  getVendor,
+  listVendors,
+  pendingPaymentDetailChanges,
+  proposePaymentMethod,
+  rejectPaymentMethod,
+  revealPaymentNumber,
+  verifyVendor,
+} from "../../services/vendors";
+import { confirmTaxCode, listTaxCodes, newTaxRate } from "../../services/taxes";
+import { apAging, cancelBill, createBill, decideBill, getBill, listBills, submitBill, updateBill } from "../../services/bills";
 import { ExpenseLines, ExpenseClaims, Receipts } from "../../db/schema";
 import { eq } from "drizzle-orm";
 import { ensureFiscalYear, getEntityByCode, getSetting, setSetting, SettingKeys, setupLedger, type EntityRow } from "../../services/setup";
@@ -1036,6 +1050,265 @@ financeRouter.post(
     if (!c || c.fund !== entity.id) throw new ApiError("Cash count not found", 404);
     ok(res, await acceptCount((req.Params as { countId: string }).countId, (req.Body as { note: string }).note, actorFromRequest(req), requestContextFrom(req)), 200, "Difference accepted and posted");
   }),
+);
+
+// ─── Suppliers ──────────────────────────────────────────────────────────────
+
+async function vendorFor(req: Request, idParam = "id") {
+  const entity = await entityOf(req);
+  const v = await getVendor((req.Params as Record<string, string>)[idParam]);
+  if (!v || v.entityId !== entity.id) throw new ApiError("Supplier not found", 404);
+  return v;
+}
+
+financeRouter.get(
+  "/vendors",
+  need(P.VENDOR_READ),
+  validateQuery(z.object({ entity: z.string().optional(), status: z.enum(["PENDING_VERIFICATION", "ACTIVE", "BLOCKED"]).optional() })),
+  wrap(async (req, res) => ok(res, await listVendors((await entityOf(req)).id, (req.Query as { status?: string }).status))),
+);
+
+financeRouter.get("/vendors/:id", need(P.VENDOR_READ), validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await vendorFor(req))));
+
+financeRouter.post(
+  "/vendors",
+  need(P.VENDOR_MANAGE),
+  idempotent(),
+  validateBody(
+    z.object({
+      legalName: z.string().trim().min(2).max(200),
+      tradingName: z.string().trim().max(200).nullish(),
+      kind: z.enum(["COMPANY", "INDIVIDUAL", "NGO", "GOVERNMENT"]),
+      tin: z.string().trim().regex(/^[A-Z0-9-]{6,20}$/i, "TINs are 6–20 letters and digits").nullish(),
+      registrationNo: z.string().trim().max(50).nullish(),
+      email: z.email().nullish(),
+      phone: z.string().trim().max(30).nullish(),
+      address: z.string().trim().max(500).nullish(),
+      whtCategory: z.enum(["GOODS", "SERVICES", "WORKS", "RENT", "EXEMPT"]),
+      notes: z.string().trim().max(1000).nullish(),
+    }),
+  ),
+  wrap(async (req, res) => {
+    const v = await createVendor((await entityOf(req)).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVendor(v.id), 201, "Supplier added; someone else must verify it before bills can be approved");
+  }),
+);
+
+financeRouter.post(
+  "/vendors/:id/verify",
+  need(P.VENDOR_VERIFY),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ note: z.string().trim().min(5).max(1000) })),
+  wrap(async (req, res) => {
+    await vendorFor(req);
+    await verifyVendor((req.Params as { id: string }).id, (req.Body as { note: string }).note, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVendor((req.Params as { id: string }).id), 200, "Supplier verified");
+  }),
+);
+
+financeRouter.post(
+  "/vendors/:id/block",
+  need(P.VENDOR_VERIFY),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(5).max(1000) })),
+  wrap(async (req, res) => {
+    await vendorFor(req);
+    await blockVendor((req.Params as { id: string }).id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVendor((req.Params as { id: string }).id), 200, "Supplier blocked");
+  }),
+);
+
+financeRouter.post(
+  "/vendors/:id/payment-details",
+  need(P.VENDOR_MANAGE),
+  idempotent(),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(
+    z.object({
+      kind: z.enum(["BANK", "MOMO"]),
+      provider: z.string().trim().min(2).max(100),
+      providerCode: z.string().trim().max(20).nullish(),
+      branch: z.string().trim().max(100).nullish(),
+      accountName: z.string().trim().min(2).max(200),
+      accountNumber: z.string().trim().min(6).max(30),
+      evidence: z.string().trim().max(1000).nullish(),
+    }),
+  ),
+  wrap(async (req, res) => {
+    await vendorFor(req);
+    const m = await proposePaymentMethod((req.Params as { id: string }).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    const flags = (m.riskFlags as { code: string }[] | null) ?? [];
+    ok(res, await getVendor(m.vendorId), 201, `Payment details sent for approval${flags.length ? ` (flags: ${flags.map((f) => f.code).join(", ")})` : ""}. Call the supplier on the number already on file to confirm.`);
+  }),
+);
+
+financeRouter.get("/vendor-payment-changes", need(P.VENDOR_BANK_APPROVE), wrap(async (req, res) => ok(res, await pendingPaymentDetailChanges((await entityOf(req)).id))));
+
+async function methodInEntity(req: Request) {
+  const entity = await entityOf(req);
+  const [m] = await dbClient.db
+    .select({ id: VendorPaymentMethods.id, entityId: Vendors.entityId })
+    .from(VendorPaymentMethods)
+    .innerJoin(Vendors, eq(VendorPaymentMethods.vendorId, Vendors.id))
+    .where(eq(VendorPaymentMethods.id, (req.Params as { methodId: string }).methodId));
+  if (!m || m.entityId !== entity.id) throw new ApiError("Payment details not found", 404);
+  return m.id;
+}
+
+financeRouter.post(
+  "/vendor-payment-details/:methodId/approve",
+  need(P.VENDOR_BANK_APPROVE),
+  validateParams(z.object({ methodId: z.uuid() })),
+  validateBody(z.object({ verificationMethod: z.enum(["CALLBACK", "BANK_LETTER", "IN_PERSON"]), note: z.string().trim().min(10).max(1000), confirmNameMismatch: z.boolean().optional() })),
+  wrap(async (req, res) => {
+    const id = await methodInEntity(req);
+    const m = await approvePaymentMethod(id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVendor(m.vendorId), 200, `Approved. Payments can use these details from ${m.activeFrom?.toISOString()}.`);
+  }),
+);
+
+financeRouter.post(
+  "/vendor-payment-details/:methodId/reject",
+  need(P.VENDOR_BANK_APPROVE),
+  validateParams(z.object({ methodId: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(5).max(1000) })),
+  wrap(async (req, res) => {
+    const id = await methodInEntity(req);
+    const m = await rejectPaymentMethod(id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVendor(m.vendorId), 200, "Payment details rejected");
+  }),
+);
+
+financeRouter.post(
+  "/vendor-payment-details/:methodId/reveal",
+  need(P.VENDOR_BANK_REVEAL),
+  validateParams(z.object({ methodId: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(5).max(500) })),
+  wrap(async (req, res) => {
+    const id = await methodInEntity(req);
+    res.setHeader("Cache-Control", "no-store");
+    ok(res, { accountNumber: await revealPaymentNumber(id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)) });
+  }),
+);
+
+// ─── Tax codes ──────────────────────────────────────────────────────────────
+
+financeRouter.get("/tax-codes", need(P.COA_READ), wrap(async (req, res) => ok(res, await listTaxCodes((await entityOf(req)).id))));
+
+financeRouter.post(
+  "/tax-codes/:id/confirm",
+  need(P.TAX_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ note: z.string().trim().min(5).max(1000) })),
+  wrap(async (req, res) => ok(res, await confirmTaxCode((req.Params as { id: string }).id, (req.Body as { note: string }).note, actorFromRequest(req), requestContextFrom(req)), 200, "Rate confirmed and active")),
+);
+
+financeRouter.post(
+  "/tax-codes/rates",
+  need(P.TAX_MANAGE),
+  validateBody(z.object({ code: z.string().trim().min(2).max(40), ratePercent: z.string().regex(/^\d{1,2}(\.\d{1,4})?$/), effectiveFrom: DateStr, note: z.string().trim().min(5).max(1000) })),
+  wrap(async (req, res) => ok(res, await newTaxRate((await entityOf(req)).id, req.Body, actorFromRequest(req), requestContextFrom(req)), 201, "New rate recorded")),
+);
+
+// ─── Bills ──────────────────────────────────────────────────────────────────
+
+const BillLine = z.object({ description: z.string().trim().min(2).max(500), amount: Money, accountId: z.uuid(), ...DimFields }).strict();
+const BillBody = z.object({
+  vendorId: z.uuid(),
+  vendorInvoiceNo: z.string().trim().min(1).max(60),
+  invoiceDate: DateStr,
+  dueDate: DateStr.optional(),
+  spendRequestId: z.uuid().nullish(),
+  documentReceiptId: z.uuid().nullish(),
+  justification: z.string().trim().max(1000).nullish(),
+  lines: z.array(BillLine).min(1).max(200),
+});
+
+async function billFor(req: Request) {
+  const entity = await entityOf(req);
+  const b = await getBill((req.Params as { id: string }).id);
+  if (!b || b.entityId !== entity.id) throw new ApiError("Bill not found", 404);
+  if ((await checkPermission(req, P.BILL_READ, inEntity)).allowed) return b;
+  if (b.workflowInstanceId) {
+    const tasks = await listMyTasks(actorFromRequest(req), 500);
+    if (tasks.some((t) => t.instance.id === b.workflowInstanceId)) return b;
+  }
+  throw new ApiError("Bill not found", 404);
+}
+
+financeRouter.get(
+  "/bills",
+  need(P.BILL_READ),
+  validateQuery(z.object({ entity: z.string().optional(), vendorId: z.uuid().optional(), status: z.string().max(30).optional(), limit: z.coerce.number().int().min(1).max(500).optional() })),
+  wrap(async (req, res) => ok(res, await listBills({ ...(req.Query as object), entityId: (await entityOf(req)).id }))),
+);
+
+financeRouter.get("/bills/:id", validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await billFor(req))));
+
+financeRouter.post(
+  "/bills",
+  need(P.BILL_MANAGE),
+  idempotent(),
+  validateBody(BillBody),
+  wrap(async (req, res) => {
+    const b = await createBill((await entityOf(req)).id, req.Body as z.infer<typeof BillBody>, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getBill(b.id), 201, "Draft bill saved");
+  }),
+);
+
+financeRouter.put(
+  "/bills/:id",
+  need(P.BILL_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(BillBody),
+  wrap(async (req, res) => {
+    await billFor(req);
+    const b = await updateBill((req.Params as { id: string }).id, req.Body as z.infer<typeof BillBody>, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getBill(b.id));
+  }),
+);
+
+financeRouter.post(
+  "/bills/:id/submit",
+  need(P.BILL_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    await billFor(req);
+    const { bill, flags } = await submitBill((req.Params as { id: string }).id, actorFromRequest(req), requestContextFrom(req));
+    ok(res, { bill: await getBill(bill.id), flags }, 200, bill.status === "APPROVED" ? `${bill.number} approved` : `${bill.number} sent for approval`);
+  }),
+);
+
+financeRouter.post(
+  "/bills/:id/cancel",
+  need(P.BILL_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(3).max(500) })),
+  wrap(async (req, res) => {
+    await billFor(req);
+    ok(res, await cancelBill((req.Params as { id: string }).id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)));
+  }),
+);
+
+for (const [path, decision] of [["approve", "APPROVE"], ["reject", "REJECT"], ["return", "RETURN"]] as const) {
+  financeRouter.post(
+    `/bills/:id/${path}`,
+    validateParams(z.object({ id: z.uuid() })),
+    validateBody(z.object({ comment: z.string().trim().max(1000).optional() })),
+    wrap(async (req, res) => {
+      const b = await billFor(req);
+      const { bill, outcome } = await decideBill(b.id, decision, (req.Body as { comment?: string }).comment, actorFromRequest(req), getAuthState(req), requestContextFrom(req));
+      if (outcome === "INVALIDATED") throw new ApiError("The bill changed after it was submitted; it went back to draft.", 409, "INVALIDATED");
+      ok(res, await getBill(bill.id), 200, outcome === "APPROVED" ? `${bill.number} approved and posted to payables` : outcome === "PENDING" ? "Approved; sent to the next approver" : `Bill ${outcome.toLowerCase()}`);
+    }),
+  );
+}
+
+financeRouter.get(
+  "/reports/ap-aging",
+  need(P.BILL_READ),
+  validateQuery(z.object({ entity: z.string().optional(), asOf: DateStr.optional() })),
+  wrap(async (req, res) => ok(res, await apAging((await entityOf(req)).id, (req.Query as { asOf?: string }).asOf ?? new Date().toISOString().slice(0, 10)))),
 );
 
 export default financeRouter;

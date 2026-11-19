@@ -7,7 +7,7 @@ import { and, eq } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
 import { LegalEntities, recordAuditEvent, type Actor, type DbOrTx } from "@/modules/core/public";
-import { Accounts, FiscalPeriods, FiscalYears, Funds, LedgerSettings } from "../db/schema";
+import { Accounts, FiscalPeriods, FiscalYears, Funds, LedgerSettings, TaxCodes } from "../db/schema";
 import { DEFAULT_FUNDS, NPO_GHANA_COA, defaultNormalBalance } from "../domain/coaTemplate";
 
 export type EntityRow = typeof LegalEntities.$inferSelect;
@@ -115,7 +115,40 @@ export async function loadChartTemplate(entity: EntityRow, db: DbOrTx = dbClient
     const r = await db.insert(Funds).values({ entityId: entity.id, ...f }).onConflictDoNothing().returning({ id: Funds.id });
     created += r.length;
   }
+  if (entity.country === "GH") created += await seedGhanaWithholdingTax(entity, idByCode.get("2400")!, db);
   return created;
+}
+
+/**
+ * Ghana withholding-tax codes, seeded INACTIVE: the Finance Director must
+ * confirm each rate against current GRA guidance before it's applied.
+ * Rates here are the commonly published resident rates and are a starting
+ * point only.
+ */
+export const GHANA_WHT_DEFAULTS = [
+  { code: "WHT_GOODS", name: "WHT on supply of goods", category: "GOODS", ratePercent: "3" },
+  { code: "WHT_WORKS", name: "WHT on supply of works", category: "WORKS", ratePercent: "5" },
+  { code: "WHT_SERVICES", name: "WHT on supply of services", category: "SERVICES", ratePercent: "7.5" },
+  { code: "WHT_RENT", name: "WHT on rent", category: "RENT", ratePercent: "8" },
+];
+
+async function seedGhanaWithholdingTax(entity: EntityRow, whtPayableAccountId: string, db: DbOrTx): Promise<number> {
+  const r = await db
+    .insert(TaxCodes)
+    .values(
+      GHANA_WHT_DEFAULTS.map((t) => ({
+        entityId: entity.id,
+        ...t,
+        type: "WHT",
+        accountId: whtPayableAccountId,
+        effectiveFrom: "2020-01-01",
+        active: false,
+        note: "Seeded default — confirm the current GRA rate before activating.",
+      })),
+    )
+    .onConflictDoNothing()
+    .returning({ id: TaxCodes.id });
+  return r.length;
 }
 
 /** One-call setup used by the setup script and POST /finance/setup. */

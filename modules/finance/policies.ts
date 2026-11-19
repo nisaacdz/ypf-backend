@@ -3,7 +3,7 @@
  * need an MFA-verified session by default (core rule for the finance
  * module). Sensitive ones also need a fresh step-up.
  */
-import { defineRole, definePermission, defineWorkflow, notCreator, withinApprovalLimit } from "@/modules/core/public";
+import { defineRole, definePermission, defineSodConflict, defineWorkflow, notCreator, withinApprovalLimit } from "@/modules/core/public";
 
 export const FinancePermissions = {
   COA_READ: "finance.coa.read",
@@ -32,6 +32,14 @@ export const FinancePermissions = {
   ADVANCE_CASH: "finance.advance.cash",
   PETTY_CASH_MANAGE: "finance.petty_cash.manage",
   PETTY_CASH_TOPUP: "finance.petty_cash.topup",
+  VENDOR_READ: "finance.vendor.read",
+  VENDOR_MANAGE: "finance.vendor.manage",
+  VENDOR_VERIFY: "finance.vendor.verify",
+  VENDOR_BANK_APPROVE: "finance.vendor.bank_approve",
+  VENDOR_BANK_REVEAL: "finance.vendor.bank_reveal",
+  BILL_READ: "finance.bill.read",
+  BILL_MANAGE: "finance.bill.manage",
+  TAX_MANAGE: "finance.tax.manage",
 } as const;
 
 export const FinanceRoles = {
@@ -50,6 +58,7 @@ export const FinanceWorkflows = {
   BUDGET: "finance.budget",
   EXPENSE_CLAIM: "finance.expense_claim",
   CASH_ADVANCE: "finance.cash_advance",
+  BILL: "finance.bill",
 } as const;
 
 /**
@@ -138,6 +147,25 @@ export const DEFAULT_EXPENSE_CLAIM_POLICY = {
   ],
 };
 
+/**
+ * Suggested bill policy: DoA bands like spend requests; small bills with
+ * flags (look-alike invoice, no invoice file, unconfirmed WHT rate) or over
+ * budget also get a Finance review.
+ */
+export const DEFAULT_BILL_POLICY = {
+  currency: "GHS",
+  bands: [
+    {
+      upTo: "2000",
+      steps: [
+        step("Budget holder", "finance.spend.approve", { slaHours: 72 }),
+        step("Finance review", "finance.spend.approve_fd", { scope: "global", slaHours: 72, when: [{ fact: "needsFinanceReview", equals: true }] }),
+      ],
+    },
+    ...DEFAULT_SPEND_REQUEST_POLICY.bands.slice(1),
+  ],
+};
+
 /** Cash advances follow the same DoA bands as spend requests. */
 export const DEFAULT_CASH_ADVANCE_POLICY = DEFAULT_SPEND_REQUEST_POLICY;
 
@@ -200,6 +228,14 @@ export function registerFinancePolicies(): void {
   definePermission({ key: P.ADVANCE_CASH, module: "finance", description: "Pay out cash advances and record refunds", stepUp: true });
   definePermission({ key: P.PETTY_CASH_MANAGE, module: "finance", description: "Set up petty cash floats and accept cash counts", stepUp: true });
   definePermission({ key: P.PETTY_CASH_TOPUP, module: "finance", description: "Top up petty cash floats", stepUp: true });
+  definePermission({ key: P.VENDOR_READ, module: "finance", description: "View suppliers" });
+  definePermission({ key: P.VENDOR_MANAGE, module: "finance", description: "Add suppliers and request payment-detail changes" });
+  definePermission({ key: P.VENDOR_VERIFY, module: "finance", description: "Verify new suppliers (not ones you added)", stepUp: true });
+  definePermission({ key: P.VENDOR_BANK_APPROVE, module: "finance", description: "Approve supplier payment details after verifying them (not your own requests)", stepUp: true });
+  definePermission({ key: P.VENDOR_BANK_REVEAL, module: "finance", description: "See full supplier account numbers", stepUp: true });
+  definePermission({ key: P.BILL_READ, module: "finance", description: "View supplier bills and accounts payable" });
+  definePermission({ key: P.BILL_MANAGE, module: "finance", description: "Enter and submit supplier bills" });
+  definePermission({ key: P.TAX_MANAGE, module: "finance", description: "Confirm and change tax rates", stepUp: true });
 
   const scopes = ["global", "entity"] as const;
   defineRole({
@@ -216,21 +252,21 @@ export function registerFinancePolicies(): void {
     key: FinanceRoles.ACCOUNTANT,
     module: "finance",
     label: "Accountant / Finance Officer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.VENDOR_MANAGE, P.BILL_READ, P.BILL_MANAGE],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.TREASURER,
     module: "finance",
     label: "Treasurer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP, P.VENDOR_READ, P.VENDOR_VERIFY, P.VENDOR_BANK_APPROVE, P.BILL_READ],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.AUDITOR,
     module: "finance",
     label: "External auditor (read-only; grant with an end date)",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.BILL_READ],
     scopeTypes: [...scopes],
   });
 
@@ -262,6 +298,11 @@ export function registerFinancePolicies(): void {
   defineWorkflow({ docType: FinanceWorkflows.BUDGET, module: "finance", label: "Budget", resourceType: "budget" });
   defineWorkflow({ docType: FinanceWorkflows.EXPENSE_CLAIM, module: "finance", label: "Expense claim", resourceType: "expense_claim" });
   defineWorkflow({ docType: FinanceWorkflows.CASH_ADVANCE, module: "finance", label: "Cash advance", resourceType: "cash_advance" });
+  defineWorkflow({ docType: FinanceWorkflows.BILL, module: "finance", label: "Supplier bill", resourceType: "bill" });
+
+  // Whoever enters suppliers and bills shouldn't also approve payment details
+  // (and, from the payments slice, release payments).
+  defineSodConflict(FinanceRoles.ACCOUNTANT, FinanceRoles.TREASURER, "entering suppliers and bills vs approving payment details and releasing payments");
 
   defineWorkflow({
     docType: FinanceWorkflows.MANUAL_JOURNAL,
