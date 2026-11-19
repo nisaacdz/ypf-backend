@@ -253,6 +253,13 @@
       "when": 1795109435010,
       "tag": "0035_finance_expense_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795110030829,
+      "tag": "0036_finance_advances_petty_cash",
+      "breakpoints": true
     }
   ]
 }

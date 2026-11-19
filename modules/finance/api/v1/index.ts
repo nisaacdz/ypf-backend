@@ -53,6 +53,20 @@ import multer from "multer";
 import { findDuplicates, MAX_RECEIPT_BYTES, uploadReceipt } from "../../services/receipts";
 import { CLAIM_POLICY_SETTING, cancelClaim, createClaim, decideClaim, evaluateClaim, getClaim, listClaims, markClaimPaid, submitClaim, updateClaim } from "../../services/claims";
 import { DEFAULT_CLAIM_POLICY } from "../../domain/claimPolicy";
+import {
+  ADVANCE_POLICY_SETTING,
+  DEFAULT_ADVANCE_POLICY,
+  cancelAdvance,
+  createAdvance,
+  decideAdvance,
+  disburseAdvance,
+  getAdvance,
+  listAdvances,
+  recordRefund,
+  submitAdvance,
+} from "../../services/advances";
+import { acceptCount, countCash, createFloat, floatSummary, listFloats, listVouchers, recordVoucher, topUpFloat } from "../../services/pettyCash";
+import { PettyCashCounts, PettyCashFunds } from "../../db/schema";
 import { ExpenseLines, ExpenseClaims, Receipts } from "../../db/schema";
 import { eq } from "drizzle-orm";
 import { ensureFiscalYear, getEntityByCode, getSetting, setSetting, SettingKeys, setupLedger, type EntityRow } from "../../services/setup";
@@ -672,7 +686,7 @@ const ClaimLine = z
     ...DimFields,
   })
   .strict();
-const ClaimBody = z.object({ title: z.string().trim().min(3).max(150), spendRequestId: z.uuid().nullish(), lines: z.array(ClaimLine).min(1).max(100) });
+const ClaimBody = z.object({ title: z.string().trim().min(3).max(150), spendRequestId: z.uuid().nullish(), advanceId: z.uuid().nullish(), lines: z.array(ClaimLine).min(1).max(100) });
 
 async function claimFor(req: Request) {
   const entity = await entityOf(req);
@@ -776,10 +790,10 @@ financeRouter.post(
   need(P.CLAIM_PAY),
   idempotent(),
   validateParams(z.object({ id: z.uuid() })),
-  validateBody(z.object({ paidFrom: z.enum(["BANK", "MOMO", "PETTY_CASH"]), paidOn: DateStr, reference: z.string().trim().min(3).max(200) })),
+  validateBody(z.object({ paidFrom: z.enum(["BANK", "MOMO", "PETTY_CASH"]), pettyCashFundId: z.uuid().nullish(), paidOn: DateStr, reference: z.string().trim().min(3).max(200) })),
   wrap(async (req, res) => {
     const c = await claimFor(req);
-    const paid = await markClaimPaid(c.id, req.Body as { paidFrom: "BANK" | "MOMO" | "PETTY_CASH"; paidOn: string; reference: string }, actorFromRequest(req), requestContextFrom(req));
+    const paid = await markClaimPaid(c.id, req.Body as { paidFrom: "BANK" | "MOMO" | "PETTY_CASH"; pettyCashFundId?: string | null; paidOn: string; reference: string }, actorFromRequest(req), requestContextFrom(req));
     ok(res, await getClaim(paid.id), 200, `${paid.number} marked as paid`);
   }),
 );
@@ -807,6 +821,220 @@ financeRouter.put(
     const { reason, ...value } = req.Body as { receiptRequiredAbove: string; maxReceiptAgeDays: number; reason: string };
     await setSetting(entity.id, CLAIM_POLICY_SETTING, value, actorFromRequest(req), reason);
     ok(res, value, 200, "Claim policy updated");
+  }),
+);
+
+// ─── Cash advances ──────────────────────────────────────────────────────────
+
+const CashMove = { source: z.enum(["BANK", "MOMO", "PETTY_CASH"]), pettyCashFundId: z.uuid().nullish(), date: DateStr, reference: z.string().trim().min(3).max(200) };
+
+async function advanceFor(req: Request) {
+  const entity = await entityOf(req);
+  const a = await getAdvance((req.Params as { id: string }).id);
+  if (!a || a.entityId !== entity.id) throw new ApiError("Cash advance not found", 404);
+  if (a.holderId === req.User!.constituentId || (await checkPermission(req, P.ADVANCE_READ, inEntity)).allowed) return a;
+  if (a.workflowInstanceId) {
+    const tasks = await listMyTasks(actorFromRequest(req), 500);
+    if (tasks.some((t) => t.instance.id === a.workflowInstanceId)) return a;
+  }
+  throw new ApiError("Cash advance not found", 404);
+}
+
+financeRouter.get(
+  "/advances",
+  validateQuery(z.object({ entity: z.string().optional(), mine: z.enum(["true", "false"]).optional(), status: z.string().max(30).optional(), limit: z.coerce.number().int().min(1).max(500).optional() })),
+  wrap(async (req, res) => {
+    const q = req.Query as { mine?: string; status?: string; limit?: number };
+    const all = q.mine !== "true" && (await checkPermission(req, P.ADVANCE_READ, inEntity)).allowed;
+    ok(res, await listAdvances({ entityId: (await entityOf(req)).id, holderId: all ? undefined : req.User!.constituentId, status: q.status, limit: q.limit }));
+  }),
+);
+
+financeRouter.get("/advances/:id", validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await advanceFor(req))));
+
+financeRouter.post(
+  "/advances",
+  idempotent(),
+  validateBody(z.object({ purpose: z.string().trim().min(3).max(500), amount: Money, accountId: z.uuid(), requestDate: DateStr.optional(), dueDate: DateStr.optional(), ...DimFields })),
+  wrap(async (req, res) => {
+    const a = await createAdvance((await entityOf(req)).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getAdvance(a.id), 201, "Draft saved");
+  }),
+);
+
+financeRouter.post(
+  "/advances/:id/submit",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    await advanceFor(req);
+    const a = await submitAdvance((req.Params as { id: string }).id, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getAdvance(a.id), 200, a.status === "APPROVED" ? `${a.number} approved` : `${a.number} sent for approval`);
+  }),
+);
+
+financeRouter.post(
+  "/advances/:id/cancel",
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(3).max(500) })),
+  wrap(async (req, res) => {
+    await advanceFor(req);
+    ok(res, await cancelAdvance((req.Params as { id: string }).id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)));
+  }),
+);
+
+for (const [path, decision] of [["approve", "APPROVE"], ["reject", "REJECT"], ["return", "RETURN"]] as const) {
+  financeRouter.post(
+    `/advances/:id/${path}`,
+    validateParams(z.object({ id: z.uuid() })),
+    validateBody(z.object({ comment: z.string().trim().max(1000).optional() })),
+    wrap(async (req, res) => {
+      const a = await advanceFor(req);
+      const { advance, outcome } = await decideAdvance(a.id, decision, (req.Body as { comment?: string }).comment, actorFromRequest(req), getAuthState(req), requestContextFrom(req));
+      if (outcome === "INVALIDATED") throw new ApiError("The advance changed after it was submitted; it went back to draft.", 409, "INVALIDATED");
+      ok(res, await getAdvance(advance.id), 200, outcome === "APPROVED" ? `${advance.number} approved; ready to pay out` : outcome === "PENDING" ? "Approved; sent to the next approver" : `Advance ${outcome.toLowerCase()}`);
+    }),
+  );
+}
+
+financeRouter.post(
+  "/advances/:id/disburse",
+  need(P.ADVANCE_CASH),
+  idempotent(),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object(CashMove)),
+  wrap(async (req, res) => {
+    const a = await advanceFor(req);
+    const row = await disburseAdvance(a.id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getAdvance(row.id), 200, `${row.number} paid out; retire it by ${row.dueDate}`);
+  }),
+);
+
+financeRouter.post(
+  "/advances/:id/refunds",
+  need(P.ADVANCE_CASH),
+  idempotent(),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ ...CashMove, amount: Money })),
+  wrap(async (req, res) => {
+    const a = await advanceFor(req);
+    const row = await recordRefund(a.id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getAdvance(row.id), 200, row.status === "RETIRED" ? `${row.number} fully retired` : "Refund recorded");
+  }),
+);
+
+financeRouter.get("/settings/advance-policy", wrap(async (req, res) => ok(res, { ...DEFAULT_ADVANCE_POLICY, ...((await getSetting<object>((await entityOf(req)).id, ADVANCE_POLICY_SETTING)) ?? {}) })));
+
+financeRouter.put(
+  "/settings/advance-policy",
+  need(P.LEDGER_CONFIGURE),
+  validateBody(z.object({ defaultDueDays: z.number().int().min(1).max(90), maxDueDays: z.number().int().min(1).max(180), graceDays: z.number().int().min(0).max(30), reason: z.string().trim().min(3).max(500) })),
+  wrap(async (req, res) => {
+    const { reason, ...value } = req.Body as { defaultDueDays: number; maxDueDays: number; graceDays: number; reason: string };
+    await setSetting((await entityOf(req)).id, ADVANCE_POLICY_SETTING, value, actorFromRequest(req), reason);
+    ok(res, value, 200, "Advance policy updated");
+  }),
+);
+
+// ─── Petty cash ─────────────────────────────────────────────────────────────
+
+async function floatFor(req: Request, opts: { custodianOk?: boolean } = {}) {
+  const entity = await entityOf(req);
+  const f = await floatSummary((req.Params as { id: string }).id);
+  if (!f || f.entityId !== entity.id) throw new ApiError("Petty cash float not found", 404);
+  if ((opts.custodianOk && f.custodianId === req.User!.constituentId) || (await checkPermission(req, P.REPORT_READ, inEntity)).allowed) return f;
+  throw new ApiError("Petty cash float not found", 404);
+}
+
+financeRouter.get("/petty-cash", need(P.REPORT_READ), wrap(async (req, res) => ok(res, await listFloats((await entityOf(req)).id))));
+
+financeRouter.get(
+  "/petty-cash/mine",
+  wrap(async (req, res) => {
+    const entity = await entityOf(req);
+    const rows = await dbClient.db.select().from(PettyCashFunds).where(eq(PettyCashFunds.custodianId, req.User!.constituentId));
+    ok(res, await Promise.all(rows.filter((f) => f.entityId === entity.id).map((f) => floatSummary(f.id))));
+  }),
+);
+
+financeRouter.post(
+  "/petty-cash",
+  need(P.PETTY_CASH_MANAGE),
+  validateBody(z.object({ name: z.string().trim().min(2).max(100), location: z.string().trim().max(200).optional(), custodianId: z.uuid(), floatAmount: Money, maxVoucher: Money, fundId: z.uuid().nullish() })),
+  wrap(async (req, res) => {
+    const f = await createFloat((await entityOf(req)).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await floatSummary(f.id), 201, "Petty cash float set up; top it up to start");
+  }),
+);
+
+financeRouter.get("/petty-cash/:id", validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await floatFor(req, { custodianOk: true }))));
+
+financeRouter.get(
+  "/petty-cash/:id/vouchers",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    await floatFor(req, { custodianOk: true });
+    ok(res, await listVouchers((req.Params as { id: string }).id));
+  }),
+);
+
+financeRouter.post(
+  "/petty-cash/:id/top-up",
+  need(P.PETTY_CASH_TOPUP),
+  idempotent(),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ amount: Money.optional(), from: z.enum(["BANK", "MOMO"]), date: DateStr, reference: z.string().trim().min(3).max(200) })),
+  wrap(async (req, res) => {
+    await floatFor(req);
+    ok(res, await topUpFloat((req.Params as { id: string }).id, req.Body, actorFromRequest(req), requestContextFrom(req)), 200, "Float topped up");
+  }),
+);
+
+financeRouter.post(
+  "/petty-cash/:id/vouchers",
+  idempotent(),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(
+    z
+      .object({
+        voucherDate: DateStr,
+        payee: z.string().trim().min(1).max(200),
+        description: z.string().trim().min(2).max(500),
+        amount: Money,
+        accountId: z.uuid(),
+        receiptId: z.uuid().nullish(),
+        justification: z.string().trim().max(1000).nullish(),
+        ...DimFields,
+      })
+      .strict(),
+  ),
+  wrap(async (req, res) => {
+    await floatFor(req, { custodianOk: true });
+    const r = await recordVoucher((req.Params as { id: string }).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, r, 201, `${r.voucher.number} recorded`);
+  }),
+);
+
+financeRouter.post(
+  "/petty-cash/:id/counts",
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ countedAmount: Money.optional(), denominations: z.record(z.string(), z.number().int().min(0)).optional(), witnessId: z.uuid().nullish() })),
+  wrap(async (req, res) => {
+    await floatFor(req, { custodianOk: true });
+    const c = await countCash((req.Params as { id: string }).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, c, 201, c.status === "MATCHED" ? "Count matches the books" : `Difference of ${c.variance}; the Finance Director must review it`);
+  }),
+);
+
+financeRouter.post(
+  "/petty-cash/counts/:countId/accept",
+  need(P.PETTY_CASH_MANAGE),
+  validateParams(z.object({ countId: z.uuid() })),
+  validateBody(z.object({ note: z.string().trim().min(3).max(1000) })),
+  wrap(async (req, res) => {
+    const entity = await entityOf(req);
+    const [c] = await dbClient.db.select({ fund: PettyCashFunds.entityId }).from(PettyCashCounts).innerJoin(PettyCashFunds, eq(PettyCashCounts.pettyCashFundId, PettyCashFunds.id)).where(eq(PettyCashCounts.id, (req.Params as { countId: string }).countId));
+    if (!c || c.fund !== entity.id) throw new ApiError("Cash count not found", 404);
+    ok(res, await acceptCount((req.Params as { countId: string }).countId, (req.Body as { note: string }).note, actorFromRequest(req), requestContextFrom(req)), 200, "Difference accepted and posted");
   }),
 );
 

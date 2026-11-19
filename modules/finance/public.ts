@@ -16,6 +16,7 @@ export {
   DEFAULT_SPEND_REQUEST_POLICY,
   DEFAULT_BUDGET_POLICY,
   DEFAULT_EXPENSE_CLAIM_POLICY,
+  DEFAULT_CASH_ADVANCE_POLICY,
 } from "./policies";
 export { postSystemJournal, reverseJournal } from "./services/journals";
 export type { SystemJournalInput } from "./services/journals";

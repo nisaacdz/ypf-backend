@@ -457,8 +457,13 @@ export const ExpenseClaims = fin.table(
     title: text().notNull(),
     claimantId: uuid("claimant_id").notNull(),
     spendRequestId: uuid("spend_request_id").references(() => SpendRequests.id, { onDelete: "restrict" }),
+    // A claim against a cash advance retires it (instead of a reimbursement).
+    advanceId: uuid("advance_id"),
     currency: text().notNull(),
     total: money("total").notNull(),
+    // What YPF owes the claimant once approved: the total, or only the part
+    // above the advance when retiring one.
+    payableAmount: money("payable_amount"),
     // DRAFT | PENDING_APPROVAL | APPROVED | PAID | REJECTED | CANCELLED
     status: text().notNull().default("DRAFT"),
     overBudget: boolean("over_budget").notNull().default(false),
@@ -512,3 +517,131 @@ export const ExpenseLines = fin.table(
     uniqueIndex("expense_lines_receipt_unique").on(t.receiptId).where(sql`receipt_id IS NOT NULL`),
   ],
 );
+
+// ─── Cash advances (imprest) ────────────────────────────────────────────────
+//
+// Money given before spending, later "retired" with receipts (an expense
+// claim linked to the advance) and any unused cash refunded.
+//   outstanding = disbursed − retired − refunded
+export const CashAdvances = fin.table(
+  "cash_advances",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    number: text().unique(), // CA-GH-2026-000001, at submission
+    holderId: uuid("holder_id").notNull(),
+    purpose: text().notNull(),
+    amount: money("amount").notNull(),
+    currency: text().notNull(),
+    requestDate: date("request_date", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(), // retirement due
+    // What the money is for (budget check + commitment)
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    fundId: uuid("fund_id").references(() => Funds.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    eventId: uuid("event_id").references(() => Events.id, { onDelete: "restrict" }),
+    chapterId: uuid("chapter_id").references(() => Chapters.id, { onDelete: "restrict" }),
+    committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
+    departmentId: uuid("department_id"),
+    // DRAFT | PENDING_APPROVAL | APPROVED | DISBURSED | RETIRED | REJECTED | CANCELLED
+    status: text().notNull().default("DRAFT"),
+    overBudget: boolean("over_budget").notNull().default(false),
+    workflowInstanceId: uuid("workflow_instance_id"),
+    disbursedAmount: money("disbursed_amount").notNull().default("0"),
+    retiredAmount: money("retired_amount").notNull().default("0"),
+    refundedAmount: money("refunded_amount").notNull().default("0"),
+    disbursedAt: timestamp("disbursed_at", { withTimezone: true }),
+    disbursedBy: uuid("disbursed_by"),
+    disbursementJournalId: uuid("disbursement_journal_id"),
+    overdueNotifiedAt: timestamp("overdue_notified_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("cash_advances_holder_idx").on(t.holderId, t.status),
+    index("cash_advances_due_idx").on(t.dueDate).where(sql`status = 'DISBURSED'`),
+  ],
+);
+
+// ─── Petty cash ─────────────────────────────────────────────────────────────
+//
+// Each fund is a float held by a custodian, kept on the petty cash account
+// (1101) and tagged in journal-line dims as { pettyCashFund: <id> }, so its
+// balance always comes from the ledger.
+export const PettyCashFunds = fin.table(
+  "petty_cash_funds",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    name: text().notNull(),
+    location: text(),
+    custodianId: uuid("custodian_id").notNull(),
+    floatAmount: money("float_amount").notNull(),
+    maxVoucher: money("max_voucher").notNull(),
+    fundId: uuid("fund_id").references(() => Funds.id, { onDelete: "restrict" }),
+    active: boolean().notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("petty_cash_funds_name_unique").on(t.entityId, t.name)],
+);
+
+export const PettyCashVouchers = fin.table(
+  "petty_cash_vouchers",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    pettyCashFundId: uuid("petty_cash_fund_id")
+      .notNull()
+      .references(() => PettyCashFunds.id, { onDelete: "restrict" }),
+    number: text().unique(), // PC-GH-2026-000001
+    voucherDate: date("voucher_date", { mode: "string" }).notNull(),
+    payee: text().notNull(),
+    description: text().notNull(),
+    amount: money("amount").notNull(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    fundId: uuid("fund_id").references(() => Funds.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    eventId: uuid("event_id").references(() => Events.id, { onDelete: "restrict" }),
+    chapterId: uuid("chapter_id").references(() => Chapters.id, { onDelete: "restrict" }),
+    committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
+    departmentId: uuid("department_id"),
+    receiptId: uuid("receipt_id").references(() => Receipts.id, { onDelete: "restrict" }),
+    justification: text(),
+    flags: jsonb(),
+    journalEntryId: uuid("journal_entry_id"),
+    recordedBy: uuid("recorded_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("petty_cash_vouchers_fund_idx").on(t.pettyCashFundId, t.voucherDate),
+    uniqueIndex("petty_cash_vouchers_receipt_unique").on(t.receiptId).where(sql`receipt_id IS NOT NULL`),
+  ],
+);
+
+export const PettyCashCounts = fin.table("petty_cash_counts", {
+  id: uuid().defaultRandom().primaryKey(),
+  pettyCashFundId: uuid("petty_cash_fund_id")
+    .notNull()
+    .references(() => PettyCashFunds.id, { onDelete: "restrict" }),
+  countedAt: timestamp("counted_at", { withTimezone: true }).defaultNow().notNull(),
+  countedBy: uuid("counted_by").notNull(),
+  witnessId: uuid("witness_id"),
+  denominations: jsonb(),
+  countedAmount: money("counted_amount").notNull(),
+  bookBalance: money("book_balance").notNull(),
+  variance: money("variance").notNull(),
+  // MATCHED | PENDING_REVIEW | ACCEPTED
+  status: text().notNull(),
+  reviewedBy: uuid("reviewed_by"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewNote: text("review_note"),
+  journalEntryId: uuid("journal_entry_id"),
+});

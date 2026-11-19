@@ -4,7 +4,7 @@ The general ledger of YPF Finance. Design: `../../../finance-management/`.
 Built on the platform core (`../core`). Outside this folder, import only
 `@/modules/finance/public` (or `@/modules/finance/routes` for the router).
 
-## What's here (Finance slices 1–3: the books, budgets and spend control, expense claims)
+## What's here (Finance slices 1–3b: books, budgets and spend control, claims, advances, petty cash)
 
 | Piece | Where | Guarantees |
 |---|---|---|
@@ -43,6 +43,13 @@ Default policies to activate (two different people, via `/api/v1/core/workflows/
 | **Approval** | workflow `finance.expense_claim`, `DEFAULT_EXPENSE_CLAIM_POLICY` | The budget holder approves within their scope and limit. The Finance Director also reviews claims over GHS 2,000 and any claim with policy flags or over budget. Claimants can't approve their own. Edits after submission invalidate the approval. |
 | **Ledger** | | On approval: **Dr expense lines (with fund/project/…), Cr 2150 claims payable** (new control account; re-run setup to add it to existing ledgers). On payment: **Dr 2150, Cr bank / MoMo / petty cash** with a reference. Whoever records payment can't be the claimant or an approver. Approved and paid claim lines are locked by a DB trigger. |
 
+### Slice 3b: cash advances and petty cash
+
+| Piece | Where | Guarantees |
+|---|---|---|
+| **Cash advances** | `services/advances.ts`, migration 0036 | Request (purpose, amount, expense account + dimensions, retirement date: 14 days by default, at most 60) → budget check → `CA-GH-2026-000001` → approval (`finance.cash_advance`, same DoA bands as spend requests) → commitment. **Treasury pays out:** Dr 1230 staff advances, Cr bank / MoMo / petty cash; never the holder or an approver. **Retire with an expense claim linked to the advance** (`advanceId`): it draws from the advance's commitment and posts Dr expenses, Cr 1230 up to what's outstanding; any excess goes to Cr 2150 and is paid like a claim. **Unused cash is refunded:** Dr cash, Cr 1230. The advance becomes RETIRED when nothing is outstanding and its commitment closes. **Overdue advances** (past due + 3 grace days) block new ones; a daily job emits `finance.cash_advance.overdue` for reminders. DB checks keep retired + refunded ≤ disbursed. |
+| **Petty cash** | `services/pettyCash.ts` | Floats with a custodian, float amount and voucher limit. Balance comes from the ledger: postings on 1101 are tagged `{ pettyCashFund }` in line dims. **Top-ups** by treasury (not the custodian), by default back to the full float. **Vouchers** by the custodian only, posted at once (`PC-GH-2026-…`): within the voucher limit and the float's balance, the budget, and the receipt rules; **append-only** (DB trigger). **Cash counts** by note and coin; a difference must be accepted by someone else, then posts to 6900 (shortage) or 4900 (overage). Claims and advances can be paid from a float (with its id). |
+
 ## API (`/api/v1/finance`, `?entity=GH` by default)
 
 `POST setup` · `GET settings` · `PUT settings/revenue-sync-start-date` ·
@@ -54,6 +61,8 @@ Default policies to activate (two different people, via `/api/v1/core/workflows/
 `GET/POST budgets` · `GET budgets/:id` · `PUT budgets/:id/lines` · `POST budgets/:id/{submit,approve,reject,return}` · `GET reports/budget-vs-actual?year=` ·
 `POST receipts` (multipart `file`) · `GET receipts/:id/duplicates` ·
 `GET/POST claims` · `GET/PUT claims/:id` · `GET claims/:id/check` · `POST claims/:id/{submit,approve,reject,return,cancel}` · `POST claims/:id/pay` (treasurer; Idempotency-Key) · `GET/PUT settings/claim-policy` ·
+`GET/POST advances` · `GET advances/:id` · `POST advances/:id/{submit,approve,reject,return,cancel}` · `POST advances/:id/disburse` · `POST advances/:id/refunds` · `GET/PUT settings/advance-policy` ·
+`GET/POST petty-cash` · `GET petty-cash/mine` · `GET petty-cash/:id` · `GET/POST petty-cash/:id/vouchers` · `POST petty-cash/:id/top-up` · `POST petty-cash/:id/counts` · `POST petty-cash/counts/:countId/accept` ·
 `POST spend-requests/check` (preview, nothing saved) · `GET/POST spend-requests` · `GET/PUT spend-requests/:id` · `GET spend-requests/:id/availability` · `POST spend-requests/:id/{submit,approve,reject,return,cancel,close}`
 
 ## Going live
@@ -72,7 +81,7 @@ Default policies to activate (two different people, via `/api/v1/core/workflows/
 - **Older spend records:** existing `finance.expenditures` and the committee `budget_requests` aren't posted or migrated. Spend requests replace budget requests; claims, bills and payment vouchers (Finance slice 3) will consume commitments.
 - **Commitment consumption:** expense claims draw down commitments; supplier bills (slice 4) will too.
 - **Reimbursement is recorded, not sent:** treasury pays outside the system and records it. Paystack/MoMo payouts arrive with payment vouchers.
-- **Cash advances and petty cash** are the next slice (3b).
+- **Advances at termination:** unretired advances should block final pay; that arrives with HR payroll.
 - **Budgets by month:** budgets are annual amounts; monthly phasing and virements between lines come later.
 - **Performance:** balances are summed from lines on demand. Add materialised balances and RLS policies on `fin.*` before data volume grows.
 - **Multi-currency:** foreign-currency postings go to exceptions for now.

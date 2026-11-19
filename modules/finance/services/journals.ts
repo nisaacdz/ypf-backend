@@ -71,6 +71,7 @@ function lineValues(entryId: string, lines: JournalLineInput[]) {
     committeeId: l.committeeId ?? null,
     departmentId: l.departmentId ?? null,
     grantId: l.grantId ?? null,
+    dims: l.dims ?? null,
   }));
 }
 
@@ -450,6 +451,7 @@ export async function reverseJournal(
         committeeId: l.committeeId,
         departmentId: l.departmentId,
         grantId: l.grantId,
+        dims: l.dims,
       })),
     );
     const reversal = await postEntry(tx, draft, actor, { allowSoftClosed: options.allowSoftClosed ?? false, request: options.request });

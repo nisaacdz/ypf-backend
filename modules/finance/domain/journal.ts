@@ -20,6 +20,8 @@ export interface JournalLineInput {
   committeeId?: string | null;
   departmentId?: string | null;
   grantId?: string | null;
+  /** Extra tags, e.g. { pettyCashFund: <id> } so a float's balance comes from the ledger. */
+  dims?: Record<string, string> | null;
 }
 
 export interface AccountForValidation {

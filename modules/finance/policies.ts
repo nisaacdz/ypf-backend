@@ -28,6 +28,10 @@ export const FinancePermissions = {
   SPEND_APPROVE_BOARD: "finance.spend.approve_board",
   CLAIM_READ: "finance.claim.read",
   CLAIM_PAY: "finance.claim.pay",
+  ADVANCE_READ: "finance.advance.read",
+  ADVANCE_CASH: "finance.advance.cash",
+  PETTY_CASH_MANAGE: "finance.petty_cash.manage",
+  PETTY_CASH_TOPUP: "finance.petty_cash.topup",
 } as const;
 
 export const FinanceRoles = {
@@ -45,6 +49,7 @@ export const FinanceWorkflows = {
   SPEND_REQUEST: "finance.spend_request",
   BUDGET: "finance.budget",
   EXPENSE_CLAIM: "finance.expense_claim",
+  CASH_ADVANCE: "finance.cash_advance",
 } as const;
 
 /**
@@ -133,6 +138,9 @@ export const DEFAULT_EXPENSE_CLAIM_POLICY = {
   ],
 };
 
+/** Cash advances follow the same DoA bands as spend requests. */
+export const DEFAULT_CASH_ADVANCE_POLICY = DEFAULT_SPEND_REQUEST_POLICY;
+
 /** Suggested budget approval: Finance Director, then Executive Director / Board. */
 export const DEFAULT_BUDGET_POLICY = {
   currency: "GHS",
@@ -188,6 +196,10 @@ export function registerFinancePolicies(): void {
 
   definePermission({ key: P.CLAIM_READ, module: "finance", description: "View everyone's expense claims" });
   definePermission({ key: P.CLAIM_PAY, module: "finance", description: "Record reimbursement of approved expense claims", stepUp: true });
+  definePermission({ key: P.ADVANCE_READ, module: "finance", description: "View everyone's cash advances" });
+  definePermission({ key: P.ADVANCE_CASH, module: "finance", description: "Pay out cash advances and record refunds", stepUp: true });
+  definePermission({ key: P.PETTY_CASH_MANAGE, module: "finance", description: "Set up petty cash floats and accept cash counts", stepUp: true });
+  definePermission({ key: P.PETTY_CASH_TOPUP, module: "finance", description: "Top up petty cash floats", stepUp: true });
 
   const scopes = ["global", "entity"] as const;
   defineRole({
@@ -204,21 +216,21 @@ export function registerFinancePolicies(): void {
     key: FinanceRoles.ACCOUNTANT,
     module: "finance",
     label: "Accountant / Finance Officer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.TREASURER,
     module: "finance",
     label: "Treasurer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.AUDITOR,
     module: "finance",
     label: "External auditor (read-only; grant with an end date)",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ],
     scopeTypes: [...scopes],
   });
 
@@ -249,6 +261,7 @@ export function registerFinancePolicies(): void {
   defineWorkflow({ docType: FinanceWorkflows.SPEND_REQUEST, module: "finance", label: "Spend request", resourceType: "spend_request" });
   defineWorkflow({ docType: FinanceWorkflows.BUDGET, module: "finance", label: "Budget", resourceType: "budget" });
   defineWorkflow({ docType: FinanceWorkflows.EXPENSE_CLAIM, module: "finance", label: "Expense claim", resourceType: "expense_claim" });
+  defineWorkflow({ docType: FinanceWorkflows.CASH_ADVANCE, module: "finance", label: "Cash advance", resourceType: "cash_advance" });
 
   defineWorkflow({
     docType: FinanceWorkflows.MANUAL_JOURNAL,

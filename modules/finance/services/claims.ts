@@ -31,7 +31,8 @@ import {
   type SessionAuthState,
   type Tx,
 } from "@/modules/core/public";
-import { Accounts, Commitments, ExpenseClaims, ExpenseLines, Receipts, SpendRequestLines, SpendRequests } from "../db/schema";
+import { Accounts, CashAdvances, Commitments, ExpenseClaims, ExpenseLines, Receipts, SpendRequestLines, SpendRequests } from "../db/schema";
+import { ADVANCE_SOURCE, finishIfRetired, outstanding } from "./advances";
 import { BUDGET_DIMS, type DimValues } from "../domain/budget";
 import { DEFAULT_CLAIM_POLICY, evaluateClaimPolicy, type ClaimPolicyResult, type ClaimPolicySettings, type LineForPolicy } from "../domain/claimPolicy";
 import { validateJournalLines } from "../domain/journal";
@@ -41,6 +42,7 @@ import { FinanceWorkflows } from "../policies";
 import { checkAvailability, fiscalYearFor, lockBudget, type AvailabilityResult } from "./availability";
 import { approvalScope } from "./spendRequests";
 import { postSystemJournal } from "./journals";
+import { cashTarget } from "./cash";
 import { findDuplicates, getReceipts } from "./receipts";
 import { getEntityById, getSetting } from "./setup";
 
@@ -64,6 +66,8 @@ export interface ClaimLineInput extends DimValues {
 export interface ClaimInput {
   title: string;
   spendRequestId?: string | null;
+  /** Retire this cash advance with the claim (instead of being reimbursed). */
+  advanceId?: string | null;
   lines: ClaimLineInput[];
 }
 
@@ -122,6 +126,13 @@ async function validateInput(db: Tx | typeof dbClient.db, entityId: string, clai
     if (taken.length) throw new ApiError("A receipt is already attached to another claim", 409, "RECEIPT_IN_USE");
   }
 
+  if (input.spendRequestId && input.advanceId) throw new ApiError("Link a claim to a spend request or a cash advance, not both", 400);
+  if (input.advanceId) {
+    const [adv] = await db.select().from(CashAdvances).where(eq(CashAdvances.id, input.advanceId));
+    if (!adv || adv.entityId !== entityId) throw new ApiError("Cash advance not found", 404);
+    if (adv.holderId !== claimantId) throw new ApiError("You can only retire your own advances", 403);
+    if (adv.status !== "DISBURSED") throw new ApiError(`Advance ${adv.number ?? ""} isn't open for retirement (it's ${adv.status.toLowerCase()})`, 409, "ADVANCE_NOT_OPEN");
+  }
   if (input.spendRequestId) {
     const [sr] = await db.select().from(SpendRequests).where(eq(SpendRequests.id, input.spendRequestId));
     if (!sr || sr.entityId !== entityId) throw new ApiError("Spend request not found", 404);
@@ -157,6 +168,7 @@ export async function createClaim(entityId: string, input: ClaimInput, actor: Ac
         title: input.title.trim(),
         claimantId: by,
         spendRequestId: input.spendRequestId ?? null,
+        advanceId: input.advanceId ?? null,
         currency: entity.baseCurrency,
         total: sum(input.lines.map((l) => l.amount)),
       })
@@ -184,7 +196,7 @@ export async function updateClaim(id: string, input: ClaimInput, actor: Actor, r
     await tx.insert(ExpenseLines).values(lineRows(id, input.lines));
     const [row] = await tx
       .update(ExpenseClaims)
-      .set({ title: input.title.trim(), spendRequestId: input.spendRequestId ?? null, total: sum(input.lines.map((l) => l.amount)), updatedAt: new Date() })
+      .set({ title: input.title.trim(), spendRequestId: input.spendRequestId ?? null, advanceId: input.advanceId ?? null, total: sum(input.lines.map((l) => l.amount)), updatedAt: new Date() })
       .where(eq(ExpenseClaims.id, id))
       .returning();
     await recordAuditEvent(tx, { actor, module: "finance", action: "expense_claim.updated", resource: { type: "expense_claim", id }, after: input, request });
@@ -235,7 +247,14 @@ async function coverage(db: Tx | typeof dbClient.db, claim: ClaimRow, lines: Cla
         .from(Commitments)
         .innerJoin(SpendRequestLines, eq(Commitments.sourceId, SpendRequestLines.id))
         .where(and(eq(SpendRequestLines.requestId, claim.spendRequestId), eq(Commitments.status, "OPEN")))
-    : [];
+    : claim.advanceId
+      ? (
+          await db
+            .select()
+            .from(Commitments)
+            .where(and(eq(Commitments.sourceType, ADVANCE_SOURCE), eq(Commitments.sourceId, claim.advanceId), eq(Commitments.status, "OPEN")))
+        ).map((c) => ({ c }))
+      : [];
   const remaining = new Map(commitments.map(({ c }) => [c.id, toUnits(normalise(c.amount)) - toUnits(normalise(c.consumed))]));
   for (const l of lines) {
     let left = toUnits(normalise(l.amount));
@@ -283,7 +302,7 @@ function contentHash(c: ClaimRow, lines: ClaimLineRow[]): string {
     .slice()
     .sort((a, b) => a.lineNo - b.lineNo)
     .map((l) => [l.expenseDate, l.merchant, l.description, normalise(l.amount), l.accountId, l.receiptId, l.justification, ...BUDGET_DIMS.map((d) => l[d] ?? null)]);
-  return createHash("sha256").update(JSON.stringify([c.title, c.spendRequestId, canonical])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([c.title, c.spendRequestId, c.advanceId, canonical])).digest("hex");
 }
 
 // ─── Submit / decide ────────────────────────────────────────────────────────
@@ -324,6 +343,7 @@ export async function submitClaim(id: string, actor: Actor, request?: RequestCon
       hasPolicyFlags: policy.hasFlags,
       needsFinanceReview: overBudget || policy.hasFlags,
       linkedToSpendRequest: !!c.spendRequestId,
+      retiresAdvance: !!c.advanceId,
       contentHash: contentHash(c, lines),
     };
     const { instance } = await submitForApproval({ docType: FinanceWorkflows.EXPENSE_CLAIM, resource: { id }, facts, actor, request }, tx);
@@ -366,6 +386,25 @@ async function approveClaim(tx: Tx, c: ClaimRow, lines: ClaimLineRow[], actor: A
 
   const [payable] = await tx.select().from(Accounts).where(and(eq(Accounts.entityId, c.entityId), eq(Accounts.code, POSTING_ACCOUNTS.CLAIMS_PAYABLE)));
   if (!payable) throw new ApiError("Account 2150 (claims payable) is missing; run the ledger setup again", 500);
+
+  // Retiring an advance: the spending clears the advance first; only any excess is owed.
+  const total = toUnits(normalise(c.total));
+  let toAdvance = 0n;
+  let advance = null as typeof CashAdvances.$inferSelect | null;
+  if (c.advanceId) {
+    [advance] = await tx.select().from(CashAdvances).where(eq(CashAdvances.id, c.advanceId)).for("update");
+    if (!advance || advance.status !== "DISBURSED") throw new ApiError("The linked advance is no longer open for retirement", 409, "ADVANCE_NOT_OPEN");
+    const out = toUnits(outstanding(advance));
+    toAdvance = total < out ? total : out;
+  }
+  const excess = total - toAdvance;
+  const creditLines = [];
+  if (toAdvance > 0n) {
+    const advancesAccount = (await tx.select().from(Accounts).where(and(eq(Accounts.entityId, c.entityId), eq(Accounts.code, POSTING_ACCOUNTS.STAFF_ADVANCES))))[0];
+    creditLines.push({ accountId: advancesAccount.id, credit: fromUnits(toAdvance), description: `Retires advance ${advance!.number}`, dims: { advance: advance!.id } });
+  }
+  if (excess > 0n) creditLines.push({ accountId: payable.id, credit: fromUnits(excess), description: `Owed to claimant for ${c.number}` });
+
   const { entry } = await postSystemJournal(
     tx,
     {
@@ -380,14 +419,22 @@ async function approveClaim(tx: Tx, c: ClaimRow, lines: ClaimLineRow[], actor: A
           description: `${l.merchant}: ${l.description}`.slice(0, 500),
           ...Object.fromEntries(BUDGET_DIMS.map((d) => [d, l[d]])),
         })),
-        { accountId: payable.id, credit: normalise(c.total), description: `Owed to claimant for ${c.number}` },
+        ...creditLines,
       ],
     },
     actor,
   );
+  if (advance) {
+    const [updatedAdvance] = await tx
+      .update(CashAdvances)
+      .set({ retiredAmount: sql`${CashAdvances.retiredAmount} + ${fromUnits(toAdvance)}::numeric`, updatedAt: new Date() })
+      .where(eq(CashAdvances.id, advance.id))
+      .returning();
+    await finishIfRetired(tx, updatedAdvance, actor);
+  }
   const [approved] = await tx
     .update(ExpenseClaims)
-    .set({ status: "APPROVED", accrualJournalId: entry.id, decidedAt: new Date(), updatedAt: new Date() })
+    .set({ status: "APPROVED", accrualJournalId: entry.id, payableAmount: fromUnits(excess), decidedAt: new Date(), updatedAt: new Date() })
     .where(eq(ExpenseClaims.id, c.id))
     .returning();
   await recordAuditEvent(tx, { actor, module: "finance", action: "expense_claim.approved", resource: { type: "expense_claim", id: c.id }, metadata: { number: c.number, journal: entry.number }, request });
@@ -461,7 +508,7 @@ export async function cancelClaim(id: string, reason: string, actor: Actor, requ
 
 // ─── Reimbursement ──────────────────────────────────────────────────────────
 
-const PAY_FROM = { BANK: POSTING_ACCOUNTS.BANK, MOMO: POSTING_ACCOUNTS.MOMO, PETTY_CASH: POSTING_ACCOUNTS.PETTY_CASH } as const;
+type PaySource = "BANK" | "MOMO" | "PETTY_CASH";
 
 /**
  * Records that the claimant was reimbursed (until payouts are automated in
@@ -470,7 +517,7 @@ const PAY_FROM = { BANK: POSTING_ACCOUNTS.BANK, MOMO: POSTING_ACCOUNTS.MOMO, PET
  */
 export async function markClaimPaid(
   id: string,
-  input: { paidFrom: keyof typeof PAY_FROM; paidOn: string; reference: string },
+  input: { paidFrom: PaySource; paidOn: string; reference: string; pettyCashFundId?: string | null },
   actor: Actor,
   request?: RequestContext,
 ): Promise<ClaimRow> {
@@ -480,14 +527,15 @@ export async function markClaimPaid(
   return dbClient.db.transaction(async (tx) => {
     const c = await lockClaim(tx, id);
     if (c.status !== "APPROVED") throw new ApiError(`Only approved claims can be paid (this one is ${c.status.toLowerCase()})`, 409);
+    const owed = normalise(c.payableAmount ?? c.total);
+    if (toUnits(owed) === 0n) throw new ApiError("Nothing is owed on this claim: it was fully covered by the cash advance", 409, "NOTHING_OWED");
     if (c.claimantId === by) throw new ApiError("You can't record payment of your own claim", 403, "SOD_SELF_APPROVAL");
     const detail = c.workflowInstanceId ? await getInstanceDetail(c.workflowInstanceId) : null;
     if (detail?.decisions.some((d) => d.decidedBy === by || d.onBehalfOf === by)) {
       throw new ApiError("Someone who approved this claim can't also record its payment", 403, "SOD_PRIOR_STEP");
     }
-    const accounts = await tx.select().from(Accounts).where(and(eq(Accounts.entityId, c.entityId), inArray(Accounts.code, [POSTING_ACCOUNTS.CLAIMS_PAYABLE, PAY_FROM[input.paidFrom]])));
-    const payable = accounts.find((a) => a.code === POSTING_ACCOUNTS.CLAIMS_PAYABLE)!;
-    const cash = accounts.find((a) => a.code === PAY_FROM[input.paidFrom])!;
+    const payable = (await tx.select().from(Accounts).where(and(eq(Accounts.entityId, c.entityId), eq(Accounts.code, POSTING_ACCOUNTS.CLAIMS_PAYABLE))))[0];
+    const cash = await cashTarget(tx, c.entityId, input.paidFrom, input.pettyCashFundId);
     const { entry } = await postSystemJournal(
       tx,
       {
@@ -496,8 +544,8 @@ export async function markClaimPaid(
         memo: `Reimbursement of ${c.number} (${input.reference.trim()})`,
         source: { type: CLAIM_PAYMENT_SOURCE, id: c.id },
         lines: [
-          { accountId: payable.id, debit: normalise(c.total), description: `Paid ${c.number}` },
-          { accountId: cash.id, credit: normalise(c.total), description: input.reference.trim().slice(0, 200) },
+          { accountId: payable.id, debit: owed, description: `Paid ${c.number}` },
+          { accountId: cash.accountId, credit: owed, description: input.reference.trim().slice(0, 200), dims: cash.dims },
         ],
       },
       actor,
