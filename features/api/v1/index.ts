@@ -30,6 +30,7 @@ import publicTeamRouter from "./public-team";
 import birthdaysRouter from "./birthdays";
 import { maintenanceGate } from "@/shared/middlewares/maintenance";
 import { coreRouter } from "@/modules/core/routes";
+import { financeRouter } from "@/modules/finance/routes";
 import { authenticateLax } from "@/shared/middlewares/auth";
 
 const apiRouter = Router();
@@ -73,5 +74,6 @@ apiRouter.use("/sms", smsRouter);
 apiRouter.use("/public-team", publicTeamRouter);
 apiRouter.use("/birthdays", birthdaysRouter);
 apiRouter.use("/core", coreRouter);
+apiRouter.use("/finance", financeRouter);
 
 export default apiRouter;

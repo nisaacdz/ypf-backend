@@ -498,3 +498,18 @@ export const AiFeatureSettings = core.table("ai_feature_settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   reason: text(),
 });
+
+// ─── Legal entities (shared by Finance and HR) ──────────────────────────────
+// One row per registered organisation YPF operates through (v1: YPF Ghana).
+export const LegalEntities = core.table("legal_entities", {
+  id: uuid().defaultRandom().primaryKey(),
+  // Short code used in document numbers, e.g. "GH" → JE-GH-2027-000001
+  code: text().notNull().unique(),
+  name: text().notNull(),
+  country: text().notNull(), // ISO 3166-1 alpha-2
+  baseCurrency: text("base_currency").notNull(), // ISO 4217
+  timezone: text().notNull(),
+  fiscalYearStartMonth: integer("fiscal_year_start_month").notNull().default(1),
+  active: boolean().notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});

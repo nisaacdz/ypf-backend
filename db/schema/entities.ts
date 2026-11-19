@@ -6,3 +6,4 @@ export * from "./finance";
 export * from "./shop";
 export * from "./logs";
 export * from "../../modules/core/db/schema";
+export * from "../../modules/finance/db/schema";

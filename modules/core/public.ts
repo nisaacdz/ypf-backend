@@ -92,6 +92,9 @@ export type { UntrustedDocument } from "./ai/untrusted";
 export { FakeProvider } from "./ai/providers/fake";
 export type { AiProvider } from "./ai/types";
 
+// Shared kernel tables other modules may reference (FKs, joins)
+export { LegalEntities } from "./db/schema";
+
 // Wiring (used by app bootstrap only). The HTTP router lives in
 // "@/modules/core/routes" so this file never imports the auth middleware.
 export { registerCoreJobs } from "./jobs/register";

@@ -1,0 +1,243 @@
+/**
+ * YPF Finance: the general ledger (Postgres schema `fin`).
+ *
+ * The existing `finance` schema (donations, dues, shop payments…) stays as
+ * it is and acts as a sub-ledger. Completed transactions are posted into
+ * this ledger by the revenue sync (ADR-F-001).
+ *
+ * Integrity rules enforced by the database (migration
+ * 0033_finance_ledger_guards.sql), not just the code:
+ *  - posted entries and their lines can never be edited or deleted;
+ *    corrections are made by reversal,
+ *  - an entry can only become POSTED if it balances (Σ debit = Σ credit),
+ *    has ≥ 2 lines, uses postable active accounts, and its date falls in a
+ *    period of its entity that isn't hard-closed,
+ *  - every line has exactly one positive side,
+ *  - a hard-closed period can't be reopened.
+ *
+ * Relative imports on purpose (drizzle-kit loads this file directly). The
+ * only cross-module references are to shared-kernel tables.
+ */
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  date,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgSchema,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { Chapters, Committees, Constituents } from "../../../db/schema/core";
+import { Events, Projects } from "../../../db/schema/activities";
+import { LegalEntities } from "../../core/db/schema";
+
+export const fin = pgSchema("fin");
+
+const money = (name: string) => numeric(name, { precision: 19, scale: 4 });
+
+// ─── Fiscal calendar ────────────────────────────────────────────────────────
+export const FiscalYears = fin.table(
+  "fiscal_years",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    year: integer().notNull(), // fiscal year label, e.g. 2027
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("fiscal_years_entity_year_unique").on(t.entityId, t.year)],
+);
+
+export const FiscalPeriods = fin.table(
+  "fiscal_periods",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    fiscalYearId: uuid("fiscal_year_id")
+      .notNull()
+      .references(() => FiscalYears.id, { onDelete: "restrict" }),
+    periodNo: integer("period_no").notNull(), // 1..12
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }).notNull(),
+    status: text().notNull().default("OPEN"), // OPEN | SOFT_CLOSED | HARD_CLOSED
+    closedBy: uuid("closed_by").references(() => Constituents.id, { onDelete: "set null" }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("fiscal_periods_year_no_unique").on(t.fiscalYearId, t.periodNo),
+    index("fiscal_periods_lookup_idx").on(t.entityId, t.startDate, t.endDate),
+  ],
+);
+
+// ─── Chart of accounts ──────────────────────────────────────────────────────
+export const Accounts = fin.table(
+  "accounts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    code: text().notNull(),
+    name: text().notNull(),
+    // ASSET | LIABILITY | NET_ASSETS | REVENUE | EXPENSE
+    type: text().notNull(),
+    normalBalance: text("normal_balance").notNull(), // DEBIT | CREDIT
+    parentId: uuid("parent_id"),
+    // Headers group accounts in reports; only postable accounts take entries.
+    postable: boolean().notNull().default(true),
+    // Control accounts (AP, AR, payroll liabilities) are fed only by sub-ledgers.
+    isControl: boolean("is_control").notNull().default(false),
+    isCash: boolean("is_cash").notNull().default(false),
+    // NET_ASSETS: WITHOUT_DONOR_RESTRICTIONS | WITH_DONOR_RESTRICTIONS
+    restriction: text(),
+    // EXPENSE: PROGRAMME | MANAGEMENT | FUNDRAISING (functional expense report)
+    functionalClass: text("functional_class"),
+    // Dimensions every line on this account must carry, e.g. {fund,project}
+    requiredDims: text("required_dims").array().notNull().default(sql`'{}'::text[]`),
+    active: boolean().notNull().default(true),
+    description: text(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("accounts_entity_code_unique").on(t.entityId, t.code)],
+);
+
+// ─── Funds (donor restrictions) ─────────────────────────────────────────────
+export const Funds = fin.table(
+  "funds",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    code: text().notNull(),
+    name: text().notNull(),
+    // UNRESTRICTED | TEMP_PURPOSE | TEMP_TIME | PERMANENT
+    restriction: text().notNull(),
+    purpose: text(),
+    startDate: date("start_date", { mode: "string" }),
+    endDate: date("end_date", { mode: "string" }),
+    active: boolean().notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("funds_entity_code_unique").on(t.entityId, t.code)],
+);
+
+// ─── Journal ────────────────────────────────────────────────────────────────
+export const JournalEntries = fin.table(
+  "journal_entries",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    // Gap-free, assigned at posting: JE-GH-2027-000001
+    number: text().unique(),
+    // MANUAL | SYSTEM | REVERSAL | OPENING
+    journalType: text("journal_type").notNull(),
+    postingDate: date("posting_date", { mode: "string" }).notNull(),
+    periodId: uuid("period_id").references(() => FiscalPeriods.id, { onDelete: "restrict" }),
+    memo: text().notNull(),
+    currency: text().notNull(),
+    // DRAFT | PENDING_APPROVAL | POSTED | CANCELLED
+    status: text().notNull().default("DRAFT"),
+    // What produced it: e.g. finance.financial_transaction / <uuid>
+    sourceType: text("source_type"),
+    sourceId: text("source_id"),
+    reversalOfId: uuid("reversal_of_id"),
+    reversedById: uuid("reversed_by_id"),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
+    workflowInstanceId: uuid("workflow_instance_id"),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    postedBy: uuid("posted_by"),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+  },
+  (t) => [
+    // A source document is posted at most once per journal type (idempotent sync).
+    uniqueIndex("journal_entries_source_unique")
+      .on(t.sourceType, t.sourceId, t.journalType)
+      .where(sql`source_type IS NOT NULL AND status <> 'CANCELLED'`),
+    uniqueIndex("journal_entries_one_reversal")
+      .on(t.reversalOfId)
+      .where(sql`reversal_of_id IS NOT NULL`),
+    index("journal_entries_entity_date_idx").on(t.entityId, t.postingDate),
+    index("journal_entries_status_idx").on(t.status),
+  ],
+);
+
+export const JournalLines = fin.table(
+  "journal_lines",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entryId: uuid("entry_id")
+      .notNull()
+      .references(() => JournalEntries.id, { onDelete: "restrict" }),
+    lineNo: integer("line_no").notNull(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    debit: money("debit").notNull().default("0"),
+    credit: money("credit").notNull().default("0"),
+    description: text(),
+    // Dimensions
+    fundId: uuid("fund_id").references(() => Funds.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    eventId: uuid("event_id").references(() => Events.id, { onDelete: "restrict" }),
+    chapterId: uuid("chapter_id").references(() => Chapters.id, { onDelete: "restrict" }),
+    committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
+    // HR departments and grants arrive in later slices; kept as plain ids for now.
+    departmentId: uuid("department_id"),
+    grantId: uuid("grant_id"),
+    dims: jsonb().$type<Record<string, string>>(),
+  },
+  (t) => [
+    uniqueIndex("journal_lines_entry_line_unique").on(t.entryId, t.lineNo),
+    index("journal_lines_account_idx").on(t.accountId),
+    index("journal_lines_fund_idx").on(t.fundId),
+    index("journal_lines_project_idx").on(t.projectId),
+  ],
+);
+
+// ─── Settings & sync log ────────────────────────────────────────────────────
+export const LedgerSettings = fin.table(
+  "ledger_settings",
+  {
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    key: text().notNull(),
+    value: jsonb().notNull(),
+    updatedBy: uuid("updated_by"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("ledger_settings_key_unique").on(t.entityId, t.key)],
+);
+
+/** Sub-ledger items the revenue sync could not post, for an accountant to fix. */
+export const PostingExceptions = fin.table(
+  "posting_exceptions",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id").notNull(),
+    sourceType: text("source_type").notNull(),
+    sourceId: text("source_id").notNull(),
+    reason: text().notNull(),
+    details: jsonb(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).defaultNow().notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).defaultNow().notNull(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("posting_exceptions_source_unique").on(t.sourceType, t.sourceId)],
+);

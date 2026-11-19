@@ -225,6 +225,20 @@
       "when": 1795106930166,
       "tag": "0031_ai_gateway",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795107418285,
+      "tag": "0032_finance_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795107423188,
+      "tag": "0033_finance_ledger_guards",
+      "breakpoints": true
     }
   ]
 }
