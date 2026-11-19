@@ -18,11 +18,13 @@ import { getRequestSubject, requirePermission } from "../../policy/middleware";
 import { listPermissions, listRoles, requiredAal, SCOPE_TYPES, stepUpSeconds } from "../../policy/registry";
 import identityRouter from "./identity";
 import workflowsRouter from "./workflows";
+import aiRouter from "./ai";
 
 const coreRouter = Router();
 coreRouter.use(authenticate);
 coreRouter.use(identityRouter);
 coreRouter.use(workflowsRouter);
+coreRouter.use(aiRouter);
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) =>

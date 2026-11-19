@@ -445,3 +445,56 @@ export const ApprovalDelegations = core.table(
       .where(sql`revoked_at IS NULL`),
   ],
 );
+
+// ─── AI gateway ─────────────────────────────────────────────────────────────
+//
+// One row per AI call (or tool loop): who asked, which prompt version, what
+// it cost, what came back (already redacted) and how the person rated it.
+// Used for audit, cost caps, quality review and evals.
+export const AiInteractions = core.table(
+  "ai_interactions",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    feature: text().notNull(),
+    promptId: text("prompt_id").notNull(),
+    promptVersion: integer("prompt_version").notNull(),
+    provider: text().notNull(),
+    model: text(),
+    actorId: uuid("actor_id"),
+    actorType: text("actor_type").notNull(),
+    // OK | REFUSED | TRUNCATED | INVALID_OUTPUT | UNGROUNDED | BLOCKED | ERROR
+    status: text().notNull(),
+    stopReason: text("stop_reason"),
+    inputHash: text("input_hash"),
+    redactions: jsonb().$type<Record<string, number>>(),
+    injectionSignals: jsonb("injection_signals"),
+    toolCalls: jsonb("tool_calls"),
+    output: jsonb(),
+    ungrounded: jsonb(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    latencyMs: integer("latency_ms"),
+    error: text(),
+    feedbackRating: integer("feedback_rating"),
+    feedbackComment: text("feedback_comment"),
+    feedbackAt: timestamp("feedback_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("ai_interactions_actor_day_idx").on(t.actorId, t.createdAt),
+    index("ai_interactions_feature_idx").on(t.feature, t.createdAt),
+    index("ai_interactions_review_idx")
+      .on(t.createdAt)
+      .where(sql`feedback_rating = -1 OR status <> 'OK'`),
+  ],
+);
+
+/** Admin on/off switch per AI feature (absent row = the feature's default). */
+export const AiFeatureSettings = core.table("ai_feature_settings", {
+  feature: text().primaryKey(),
+  enabled: boolean().notNull(),
+  updatedBy: uuid("updated_by").references(() => Constituents.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  reason: text(),
+});

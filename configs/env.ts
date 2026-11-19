@@ -31,6 +31,17 @@ const envSchema = z
     CORE_KEK_ACTIVE: z.string().optional(),
     CORE_BLIND_INDEX_KEY: z.string().optional(),
 
+    // Platform-core AI gateway (modules/core/ai). Optional: without a key,
+    // AI features report "unavailable" and the rest of the app is unaffected.
+    ANTHROPIC_API_KEY: z.string().optional(),
+    AI_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
+    AI_DEFAULT_MODEL: z.string().default("claude-opus-5-5"),
+    // Per-person daily cap on input + output tokens across all AI features.
+    AI_USER_DAILY_TOKEN_CAP: z.coerce.number().int().positive().default(300000),
+
     DASHBOARD_URL: z.string().optional(),
     WEBSITE_URL: z.string().optional(),
     ALLOWED_ORIGINS: z
@@ -157,6 +168,12 @@ const envSchema = z
       paystack: {
         secretKey: env.PAYSTACK_SECRET,
         subaccountCode: env.PAYSTACK_SUBACCOUNT_CODE,
+      },
+      ai: {
+        enabled: env.AI_ENABLED,
+        anthropicApiKey: env.ANTHROPIC_API_KEY,
+        defaultModel: env.AI_DEFAULT_MODEL,
+        userDailyTokenCap: env.AI_USER_DAILY_TOKEN_CAP,
       },
       arkesel: {
         apiKey: env.ARKESEL_API_KEY,

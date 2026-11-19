@@ -82,6 +82,16 @@ export type { Decision as ApprovalDecision, DecideOutcome, SubmitInput } from ".
 export type { WorkflowFacts, PolicyRules } from "./workflow/rules";
 export { getActivePolicy } from "./workflow/policies";
 
+// AI gateway (the only way to call a language model)
+export { defineAiFeature, definePrompt } from "./ai/registry";
+export type { AiFeatureDef, PromptDef, AiDataClass } from "./ai/registry";
+export { generate, runWithTools, isAiFeatureEnabled, setAiProvider } from "./ai/gateway";
+export type { AiResult, AiStatus, AiTool, GenerateInput, RunWithToolsInput } from "./ai/gateway";
+export { restorePii } from "./ai/redaction";
+export type { UntrustedDocument } from "./ai/untrusted";
+export { FakeProvider } from "./ai/providers/fake";
+export type { AiProvider } from "./ai/types";
+
 // Wiring (used by app bootstrap only). The HTTP router lives in
 // "@/modules/core/routes" so this file never imports the auth middleware.
 export { registerCoreJobs } from "./jobs/register";

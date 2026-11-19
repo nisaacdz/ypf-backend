@@ -17,6 +17,7 @@ export const CorePermissions = {
   APPROVAL_POLICY_READ: "core.approval_policy.read",
   APPROVAL_POLICY_MANAGE: "core.approval_policy.manage",
   WORKFLOW_READ_ALL: "core.workflow.read_all",
+  AI_MANAGE: "core.ai.manage",
 } as const;
 
 export const CoreRoles = {
@@ -24,6 +25,7 @@ export const CoreRoles = {
   GOVERNANCE_APPROVER: "core.governance_approver",
   AUDIT_VIEWER: "core.audit_viewer",
   WORKFLOW_ADMIN: "core.workflow_admin",
+  AI_ADMIN: "core.ai_admin",
 } as const;
 
 /**
@@ -97,6 +99,12 @@ export function registerCorePolicies(): void {
     description: "View any approval request and its history",
   });
 
+  definePermission({
+    key: CorePermissions.AI_MANAGE,
+    module: "core",
+    description: "Switch AI features on/off and view AI usage and quality reports",
+  });
+
   defineRole({
     key: CoreRoles.SECURITY_ADMIN,
     module: "core",
@@ -136,5 +144,12 @@ export function registerCorePolicies(): void {
     ],
     scopeTypes: ["global"],
     sensitive: true,
+  });
+  defineRole({
+    key: CoreRoles.AI_ADMIN,
+    module: "core",
+    label: "AI administrator",
+    permissions: [CorePermissions.AI_MANAGE],
+    scopeTypes: ["global"],
   });
 }
