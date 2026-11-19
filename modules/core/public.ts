@@ -1,0 +1,58 @@
+/**
+ * Public interface of the platform core.
+ *
+ * Other modules (finance, hr, legacy features) import ONLY from
+ * "@/modules/core/public". Everything else under modules/core is internal and
+ * blocked by the module-boundary lint rule.
+ */
+import { registerCorePolicies } from "./policy/corePolicies";
+
+registerCorePolicies();
+
+// Identity of the caller
+export { actorFromRequest, requestContextFrom, systemActor } from "./actor";
+export type { Actor, RequestContext } from "./actor";
+
+// DB typing and RLS context
+export type { Db, Tx, DbOrTx } from "./db/types";
+export { setActorContext, withActorContext } from "./db/context";
+
+// Audit
+export { recordAuditEvent, verifyAuditChain } from "./audit/auditLog";
+export type { AuditEventInput, ChainVerification } from "./audit/auditLog";
+export { redact, maskTail } from "./audit/redact";
+
+// Domain events
+export { publishEvent, subscribe } from "./events/eventBus";
+export type { DomainEvent, EventHandler } from "./events/eventBus";
+export { requestOutboxDrain } from "./events/outboxWorker";
+
+// Document numbers
+export { nextDocumentNumber, formatDocumentNumber } from "./sequences/documentNumbers";
+export type { DocumentNumberSpec } from "./sequences/documentNumbers";
+
+// Field encryption
+export { getFieldEncryptor, isEncrypted } from "./crypto";
+
+// Idempotency
+export { idempotent } from "./idempotency/middleware";
+
+// Policy engine
+export {
+  definePermission,
+  defineRole,
+  defineSodConflict,
+  getRole,
+  SCOPE_TYPES,
+} from "./policy/registry";
+export type { PermissionDef, RoleDef, ScopeType } from "./policy/registry";
+export { evaluate, scopesFor } from "./policy/engine";
+export type { Decision, Grant, PolicyContext, Scope, Subject } from "./policy/engine";
+export { notCreator, notPriorActor, withinApprovalLimit } from "./policy/rules";
+export { requirePermission, can, checkPermission, getRequestSubject } from "./policy/middleware";
+export { loadSubject, assignRole, revokeRole, revokeAllRoles } from "./policy/assignments";
+export { CorePermissions, CoreRoles } from "./policy/corePolicies";
+
+// Wiring (used by app bootstrap only)
+export { registerCoreJobs } from "./jobs/register";
+export { default as coreRouter } from "./api/v1";

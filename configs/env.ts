@@ -21,6 +21,16 @@ const envSchema = z
       .string()
       .min(32, "JWT_SECRET must be at least 32 characters long"),
 
+    // Platform-core field encryption (modules/core/crypto). Optional so
+    // existing deployments keep booting; any code path that encrypts or
+    // decrypts throws a clear error until these are set. Generate keys with:
+    //   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+    // CORE_KEK_KEYS: "k1:<base64>,k2:<base64>" (keep old keys for decryption
+    // after rotation); CORE_KEK_ACTIVE: id used for new values.
+    CORE_KEK_KEYS: z.string().optional(),
+    CORE_KEK_ACTIVE: z.string().optional(),
+    CORE_BLIND_INDEX_KEY: z.string().optional(),
+
     DASHBOARD_URL: z.string().optional(),
     WEBSITE_URL: z.string().optional(),
     ALLOWED_ORIGINS: z
@@ -111,6 +121,11 @@ const envSchema = z
     security: {
       jwtSecret: env.JWT_SECRET,
       allowedOrigins: env.ALLOWED_ORIGINS,
+      encryption: {
+        kekKeys: env.CORE_KEK_KEYS,
+        kekActive: env.CORE_KEK_ACTIVE,
+        blindIndexKey: env.CORE_BLIND_INDEX_KEY,
+      },
     },
     database: {
       url: env.DATABASE_URL,

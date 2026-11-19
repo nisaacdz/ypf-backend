@@ -5,6 +5,7 @@ import * as content from "./content";
 import * as finance from "./finance";
 import * as shop from "./shop";
 import * as logs from "./logs";
+import * as platformCore from "../../modules/core/db/schema";
 
 const schema = {
   ...app,
@@ -14,6 +15,7 @@ const schema = {
   ...finance,
   ...shop,
   ...logs,
+  ...platformCore,
 };
 
 export default schema;

@@ -190,6 +190,20 @@
       "when": 1794185542442,
       "tag": "0026_donation_purpose",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795102472686,
+      "tag": "0027_platform_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795102500113,
+      "tag": "0028_platform_core_functions",
+      "breakpoints": true
     }
   ]
 }
