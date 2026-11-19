@@ -4,7 +4,7 @@ The general ledger of YPF Finance. Design: `../../../finance-management/`.
 Built on the platform core (`../core`). Outside this folder, import only
 `@/modules/finance/public` (or `@/modules/finance/routes` for the router).
 
-## What's here (Finance slice 1: "the books")
+## What's here (Finance slices 1–2: the books, budgets and spend control)
 
 | Piece | Where | Guarantees |
 |---|---|---|
@@ -18,6 +18,19 @@ Built on the platform core (`../core`). Outside this folder, import only
 | **Reports** | `services/reports.ts` | Trial balance (any date range, optional fund filter; always reports whether it balances) and general ledger per account with opening balance and running balance. |
 | **Permissions** | `policies.ts` | Roles `finance.director`, `finance.accountant`, `finance.treasurer`, `finance.auditor` (read-only; grant with an end date), scoped globally or to an entity. Every finance permission needs an MFA-verified session; changing accounts or funds, reversing, closing periods and ledger configuration also need a fresh step-up. |
 
+### Slice 2: budgets and spend requests
+
+| Piece | Where | Guarantees |
+|---|---|---|
+| **Budgets** | `services/budgets.ts`, migration 0034 | Annual amounts per spending account (expense or asset), optionally split by fund / project / event / chapter / committee / department. Each account splits the same way on every line, so lines never overlap. Versioned: draft → approval workflow (`finance.budget`: Finance Director review, then Executive/Board approval) → APPROVED, which supersedes the previous version for that year. **Approved and pending budgets are locked by a DB trigger**; revise by drafting a new version (`copyFromApproved`). Control level per budget: **HARD** (block) or **SOFT** (allow and flag). |
+| **Availability** | `services/availability.ts` | available = budget line − posted actuals − open commitments, within the fiscal year and matching the line's dimensions. **Donor-restricted funds** can never be overspent: available = received into the fund − spent − committed. Checks run under a per-entity/fiscal-year lock, so two requests can't both take the last of a line. |
+| **Spend requests** | `services/spendRequests.ts` | Anyone signed in can ask to spend. Submit runs the budget and fund check and assigns `SR-GH-2026-000001`. **Hard budgets refuse** over-budget or unbudgeted lines. **Soft budgets** allow them with `overBudget`, which adds a Finance Director step in the default policy. The approval chain comes from the DoA policy (`finance.spend_request`) at the request's scope (its project / chapter / committee, else the entity). Budget holders approve only within their scope and `approvalLimit`. **Availability is re-checked at final approval**, so a request that was fine at submission is refused if others used the budget meanwhile. Approval creates **commitments** that immediately reduce availability; closing a request releases what's left. Edits after submission invalidate the approval. |
+| **Reports** | `GET reports/budget-vs-actual?year=` | Per budget line: budget, actual, committed, available, % used, plus totals. |
+| **Roles** | `policies.ts` | New: `finance.budget_holder` (grant at project/chapter/committee/department scope with `{ approvalLimit, currency }`), `finance.executive_approver`, `finance.board_approver`. The Finance Director doesn't hold the executive, board or final budget approvals, so no one person both reviews and finally approves. |
+
+Default policies to activate (two different people, via `/api/v1/core/workflows/policies`):
+`DEFAULT_SPEND_REQUEST_POLICY` (≤ GHS 2,000 budget holder · ≤ 20,000 + FD · ≤ 100,000 + ED · above + Board Treasurer; small over-budget requests + FD) and `DEFAULT_BUDGET_POLICY`.
+
 ## API (`/api/v1/finance`, `?entity=GH` by default)
 
 `POST setup` · `GET settings` · `PUT settings/revenue-sync-start-date` ·
@@ -25,7 +38,9 @@ Built on the platform core (`../core`). Outside this folder, import only
 `GET periods` · `POST fiscal-years` · `POST periods/:id/close {level: SOFT|HARD}` · `POST periods/:id/reopen` ·
 `GET/POST journals` (POST needs Idempotency-Key) · `GET/PUT journals/:id` · `POST journals/:id/{submit,approve,reject,return,cancel,reverse}` ·
 `GET reports/trial-balance?to=&from=&fundId=` · `GET reports/general-ledger?accountId=&from=&to=` ·
-`POST ledger/sync` · `GET ledger/exceptions`
+`POST ledger/sync` · `GET ledger/exceptions` ·
+`GET/POST budgets` · `GET budgets/:id` · `PUT budgets/:id/lines` · `POST budgets/:id/{submit,approve,reject,return}` · `GET reports/budget-vs-actual?year=` ·
+`POST spend-requests/check` (preview, nothing saved) · `GET/POST spend-requests` · `GET/PUT spend-requests/:id` · `GET spend-requests/:id/availability` · `POST spend-requests/:id/{submit,approve,reject,return,cancel,close}`
 
 ## Going live
 
@@ -40,6 +55,8 @@ Built on the platform core (`../core`). Outside this folder, import only
 
 - **Single entity:** sub-ledger transactions don't record an entity yet, so the sync assumes one ledger (YPF Ghana). Add an entity link before a second country goes live.
 - **Paystack fees and settlements:** fees and bank settlements aren't posted yet; Paystack clearing (1105) grows until settlement sync is built.
-- **Older spend records:** existing `finance.expenditures` and `budget_requests` aren't posted; they're replaced by spend requests, claims and payment vouchers in Finance slice 2.
+- **Older spend records:** existing `finance.expenditures` and the committee `budget_requests` aren't posted or migrated. Spend requests replace budget requests; claims, bills and payment vouchers (Finance slice 3) will consume commitments.
+- **Commitment consumption:** commitments are released only by closing the request until claims and bills (slice 3) consume them.
+- **Budgets by month:** budgets are annual amounts; monthly phasing and virements between lines come later.
 - **Performance:** balances are summed from lines on demand. Add materialised balances and RLS policies on `fin.*` before data volume grows.
 - **Multi-currency:** foreign-currency postings go to exceptions for now.

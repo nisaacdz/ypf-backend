@@ -241,3 +241,171 @@ export const PostingExceptions = fin.table(
   },
   (t) => [uniqueIndex("posting_exceptions_source_unique").on(t.sourceType, t.sourceId)],
 );
+
+// ─── Budgets ────────────────────────────────────────────────────────────────
+//
+// One APPROVED budget per entity and fiscal year at a time. A revision is a
+// new version; approving it supersedes the previous one. Lines are annual
+// amounts per account × dimensions. For a given account, every line splits by
+// the same set of dimensions, so lines never overlap.
+export const Budgets = fin.table(
+  "budgets",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    fiscalYearId: uuid("fiscal_year_id")
+      .notNull()
+      .references(() => FiscalYears.id, { onDelete: "restrict" }),
+    name: text().notNull(),
+    version: integer().notNull(),
+    // DRAFT | PENDING_APPROVAL | APPROVED | SUPERSEDED | CANCELLED
+    status: text().notNull().default("DRAFT"),
+    // HARD: requests over budget are blocked. SOFT: allowed, with an extra approval step.
+    controlLevel: text("control_level").notNull().default("HARD"),
+    notes: text(),
+    workflowInstanceId: uuid("workflow_instance_id"),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("budgets_version_unique").on(t.entityId, t.fiscalYearId, t.version),
+    uniqueIndex("budgets_one_approved")
+      .on(t.entityId, t.fiscalYearId)
+      .where(sql`status = 'APPROVED'`),
+  ],
+);
+
+export const BudgetLines = fin.table(
+  "budget_lines",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    budgetId: uuid("budget_id")
+      .notNull()
+      .references(() => Budgets.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    amount: money("amount").notNull(),
+    fundId: uuid("fund_id").references(() => Funds.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    eventId: uuid("event_id").references(() => Events.id, { onDelete: "restrict" }),
+    chapterId: uuid("chapter_id").references(() => Chapters.id, { onDelete: "restrict" }),
+    committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
+    departmentId: uuid("department_id"),
+    note: text(),
+  },
+  (t) => [
+    uniqueIndex("budget_lines_key_unique").on(
+      t.budgetId,
+      t.accountId,
+      sql`coalesce(fund_id, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(project_id, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(event_id, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(chapter_id, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(committee_id, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(department_id, '00000000-0000-0000-0000-000000000000'::uuid)`,
+    ),
+  ],
+);
+
+// ─── Spend requests ─────────────────────────────────────────────────────────
+//
+// "May I spend this?" before money is committed. Approval turns each line
+// into a commitment that reduces the budget available to everyone else.
+export const SpendRequests = fin.table(
+  "spend_requests",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    number: text().unique(), // SR-GH-2026-000001, assigned at submission
+    title: text().notNull(),
+    purpose: text().notNull(),
+    neededBy: date("needed_by", { mode: "string" }),
+    requestDate: date("request_date", { mode: "string" }).notNull(),
+    currency: text().notNull(),
+    total: money("total").notNull(),
+    // DRAFT | PENDING_APPROVAL | APPROVED | REJECTED | CANCELLED | CLOSED
+    status: text().notNull().default("DRAFT"),
+    overBudget: boolean("over_budget").notNull().default(false),
+    workflowInstanceId: uuid("workflow_instance_id"),
+    requestedBy: uuid("requested_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("spend_requests_requester_idx").on(t.requestedBy, t.createdAt),
+    index("spend_requests_status_idx").on(t.entityId, t.status),
+  ],
+);
+
+export const SpendRequestLines = fin.table(
+  "spend_request_lines",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => SpendRequests.id, { onDelete: "cascade" }),
+    lineNo: integer("line_no").notNull(),
+    description: text().notNull(),
+    quantity: numeric("quantity", { precision: 12, scale: 2 }).notNull().default("1"),
+    unitCost: money("unit_cost").notNull(),
+    amount: money("amount").notNull(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    fundId: uuid("fund_id").references(() => Funds.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    eventId: uuid("event_id").references(() => Events.id, { onDelete: "restrict" }),
+    chapterId: uuid("chapter_id").references(() => Chapters.id, { onDelete: "restrict" }),
+    committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
+    departmentId: uuid("department_id"),
+  },
+  (t) => [uniqueIndex("spend_request_lines_order_unique").on(t.requestId, t.lineNo)],
+);
+
+/**
+ * Money promised but not yet spent. Created when a spend request is
+ * approved; consumed by the claims/bills that settle it (Finance slice 3);
+ * released when the request is closed.
+ */
+export const Commitments = fin.table(
+  "commitments",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id").notNull(),
+    fiscalYearId: uuid("fiscal_year_id")
+      .notNull()
+      .references(() => FiscalYears.id, { onDelete: "restrict" }),
+    sourceType: text("source_type").notNull(), // finance.spend_request_line
+    sourceId: uuid("source_id").notNull(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    fundId: uuid("fund_id"),
+    projectId: uuid("project_id"),
+    eventId: uuid("event_id"),
+    chapterId: uuid("chapter_id"),
+    committeeId: uuid("committee_id"),
+    departmentId: uuid("department_id"),
+    amount: money("amount").notNull(),
+    consumed: money("consumed").notNull().default("0"),
+    status: text().notNull().default("OPEN"), // OPEN | CLOSED
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("commitments_source_unique").on(t.sourceType, t.sourceId),
+    index("commitments_open_idx")
+      .on(t.entityId, t.fiscalYearId, t.accountId)
+      .where(sql`status = 'OPEN'`),
+  ],
+);

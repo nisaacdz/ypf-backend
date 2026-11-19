@@ -3,7 +3,7 @@
  * need an MFA-verified session by default (core rule for the finance
  * module). Sensitive ones also need a fresh step-up.
  */
-import { defineRole, definePermission, defineWorkflow, notCreator } from "@/modules/core/public";
+import { defineRole, definePermission, defineWorkflow, notCreator, withinApprovalLimit } from "@/modules/core/public";
 
 export const FinancePermissions = {
   COA_READ: "finance.coa.read",
@@ -18,6 +18,14 @@ export const FinancePermissions = {
   REPORT_READ: "finance.report.read",
   LEDGER_SYNC: "finance.ledger.sync",
   LEDGER_CONFIGURE: "finance.ledger.configure",
+  BUDGET_READ: "finance.budget.read",
+  BUDGET_MANAGE: "finance.budget.manage",
+  BUDGET_APPROVE: "finance.budget.approve",
+  SPEND_READ: "finance.spend.read",
+  SPEND_APPROVE: "finance.spend.approve",
+  SPEND_APPROVE_FD: "finance.spend.approve_fd",
+  SPEND_APPROVE_EXECUTIVE: "finance.spend.approve_executive",
+  SPEND_APPROVE_BOARD: "finance.spend.approve_board",
 } as const;
 
 export const FinanceRoles = {
@@ -25,10 +33,15 @@ export const FinanceRoles = {
   ACCOUNTANT: "finance.accountant",
   TREASURER: "finance.treasurer",
   AUDITOR: "finance.auditor",
+  BUDGET_HOLDER: "finance.budget_holder",
+  EXECUTIVE_APPROVER: "finance.executive_approver",
+  BOARD_APPROVER: "finance.board_approver",
 } as const;
 
 export const FinanceWorkflows = {
   MANUAL_JOURNAL: "finance.manual_journal",
+  SPEND_REQUEST: "finance.spend_request",
+  BUDGET: "finance.budget",
 } as const;
 
 /**
@@ -48,6 +61,62 @@ export const DEFAULT_MANUAL_JOURNAL_POLICY = {
           requireStepUp: true,
           slaHours: 48,
         },
+      ],
+    },
+  ],
+};
+
+const step = (name: string, permission: string, extra: Record<string, unknown> = {}) => ({ name, permission, ...extra });
+
+/**
+ * Suggested spend-request policy from the confirmed v1 Delegation of
+ * Authority: ≤ GHS 2,000 budget holder · ≤ 20,000 + Finance Director ·
+ * ≤ 100,000 + Executive Director · above that + Board Treasurer.
+ * Over-budget requests (soft-control budgets) always add the Finance Director.
+ */
+export const DEFAULT_SPEND_REQUEST_POLICY = {
+  currency: "GHS",
+  bands: [
+    {
+      upTo: "2000",
+      steps: [
+        step("Budget holder", "finance.spend.approve", { slaHours: 48 }),
+        step("Finance Director (over budget)", "finance.spend.approve_fd", { scope: "global", slaHours: 48, when: [{ fact: "overBudget", equals: true }] }),
+      ],
+    },
+    {
+      upTo: "20000",
+      steps: [step("Budget holder", "finance.spend.approve", { slaHours: 48 }), step("Finance Director", "finance.spend.approve_fd", { scope: "global", slaHours: 48 })],
+    },
+    {
+      upTo: "100000",
+      steps: [
+        step("Budget holder", "finance.spend.approve", { slaHours: 48 }),
+        step("Finance Director", "finance.spend.approve_fd", { scope: "global", slaHours: 48 }),
+        step("Executive Director", "finance.spend.approve_executive", { scope: "global", requireStepUp: true, slaHours: 72 }),
+      ],
+    },
+    {
+      upTo: null,
+      steps: [
+        step("Budget holder", "finance.spend.approve", { slaHours: 48 }),
+        step("Finance Director", "finance.spend.approve_fd", { scope: "global", slaHours: 48 }),
+        step("Executive Director", "finance.spend.approve_executive", { scope: "global", requireStepUp: true, slaHours: 72 }),
+        step("Board Treasurer", "finance.spend.approve_board", { scope: "global", requireStepUp: true, slaHours: 120 }),
+      ],
+    },
+  ],
+};
+
+/** Suggested budget approval: Finance Director, then Executive Director / Board. */
+export const DEFAULT_BUDGET_POLICY = {
+  currency: "GHS",
+  bands: [
+    {
+      upTo: null,
+      steps: [
+        step("Finance Director review", "finance.spend.approve_fd", { scope: "global", slaHours: 120 }),
+        step("Executive / Board approval", "finance.budget.approve", { scope: "global", requireStepUp: true, slaHours: 240 }),
       ],
     },
   ],
@@ -78,12 +147,28 @@ export function registerFinancePolicies(): void {
   definePermission({ key: P.LEDGER_SYNC, module: "finance", description: "Run the revenue-to-ledger sync and see posting exceptions" });
   definePermission({ key: P.LEDGER_CONFIGURE, module: "finance", description: "Set up the ledger and change ledger settings", stepUp: true });
 
+  definePermission({ key: P.BUDGET_READ, module: "finance", description: "View budgets and budget-vs-actual" });
+  definePermission({ key: P.BUDGET_MANAGE, module: "finance", description: "Draft and submit budgets" });
+  definePermission({ key: P.BUDGET_APPROVE, module: "finance", description: "Give final approval to a budget", rules: [notCreator()] });
+  definePermission({ key: P.SPEND_READ, module: "finance", description: "View everyone's spend requests" });
+  definePermission({
+    key: P.SPEND_APPROVE,
+    module: "finance",
+    description: "Approve spend requests in your area, up to your approval limit",
+    rules: [notCreator(), withinApprovalLimit()],
+  });
+  definePermission({ key: P.SPEND_APPROVE_FD, module: "finance", description: "Finance Director approval step on spend requests and budgets", rules: [notCreator()] });
+  definePermission({ key: P.SPEND_APPROVE_EXECUTIVE, module: "finance", description: "Executive Director approval step on large spend requests", rules: [notCreator()] });
+  definePermission({ key: P.SPEND_APPROVE_BOARD, module: "finance", description: "Board Treasurer approval step on the largest spend requests", rules: [notCreator()] });
+
   const scopes = ["global", "entity"] as const;
   defineRole({
     key: FinanceRoles.DIRECTOR,
     module: "finance",
     label: "Finance Director",
-    permissions: Object.values(P),
+    permissions: Object.values(P).filter(
+      (p) => p !== P.SPEND_APPROVE_EXECUTIVE && p !== P.SPEND_APPROVE_BOARD && p !== P.BUDGET_APPROVE && p !== P.SPEND_APPROVE,
+    ),
     scopeTypes: [...scopes],
     sensitive: true,
   });
@@ -91,23 +176,50 @@ export function registerFinancePolicies(): void {
     key: FinanceRoles.ACCOUNTANT,
     module: "finance",
     label: "Accountant / Finance Officer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.TREASURER,
     module: "finance",
     label: "Treasurer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.AUDITOR,
     module: "finance",
     label: "External auditor (read-only; grant with an end date)",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ],
     scopeTypes: [...scopes],
   });
+
+  defineRole({
+    key: FinanceRoles.BUDGET_HOLDER,
+    module: "finance",
+    label: "Budget holder (chapter lead, committee chair, project lead); grant with approvalLimit + currency",
+    permissions: [P.SPEND_APPROVE, P.BUDGET_READ],
+    scopeTypes: ["entity", "project", "chapter", "committee", "department"],
+  });
+  defineRole({
+    key: FinanceRoles.EXECUTIVE_APPROVER,
+    module: "finance",
+    label: "Executive Director (approval steps)",
+    permissions: [P.SPEND_APPROVE_EXECUTIVE, P.BUDGET_APPROVE, P.BUDGET_READ, P.SPEND_READ, P.REPORT_READ],
+    scopeTypes: [...scopes],
+    sensitive: true,
+  });
+  defineRole({
+    key: FinanceRoles.BOARD_APPROVER,
+    module: "finance",
+    label: "Board Treasurer / Finance Committee (approval steps)",
+    permissions: [P.SPEND_APPROVE_BOARD, P.BUDGET_APPROVE, P.BUDGET_READ, P.SPEND_READ, P.REPORT_READ],
+    scopeTypes: [...scopes],
+    sensitive: true,
+  });
+
+  defineWorkflow({ docType: FinanceWorkflows.SPEND_REQUEST, module: "finance", label: "Spend request", resourceType: "spend_request" });
+  defineWorkflow({ docType: FinanceWorkflows.BUDGET, module: "finance", label: "Budget", resourceType: "budget" });
 
   defineWorkflow({
     docType: FinanceWorkflows.MANUAL_JOURNAL,

@@ -239,6 +239,13 @@
       "when": 1795107423188,
       "tag": "0033_finance_ledger_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795108451081,
+      "tag": "0034_finance_budgets_spend",
+      "breakpoints": true
     }
   ]
 }

@@ -5,14 +5,17 @@
  * and is scoped to a legal entity: `?entity=GH` (default GH).
  */
 import { Router, type NextFunction, type Request, type Response } from "express";
+import dbClient from "@/configs/db";
 import { z } from "zod";
 import { authenticate } from "@/shared/middlewares/auth";
 import { validateBody, validateParams, validateQuery } from "@/shared/middlewares/validate";
 import { ApiError, type ApiResponse } from "@/shared/types";
 import {
   actorFromRequest,
+  checkPermission,
   getAuthState,
   idempotent,
+  listMyTasks,
   requestContextFrom,
   requirePermission,
   type PolicyContext,
@@ -32,6 +35,20 @@ import {
 import { closePeriod, listPeriods, reopenPeriod } from "../../services/periods";
 import { generalLedger, trialBalance } from "../../services/reports";
 import { listPostingExceptions, syncRevenue } from "../../services/revenueSync";
+import { budgetVsActual, createBudgetDraft, decideBudget, getBudget, listBudgets, replaceBudgetLines, submitBudget } from "../../services/budgets";
+import { checkAvailability } from "../../services/availability";
+import {
+  cancelSpendRequest,
+  closeSpendRequest,
+  createSpendRequest,
+  decideSpendRequest,
+  getSpendRequest,
+  listSpendRequests,
+  previewAvailability,
+  submitSpendRequest,
+  updateSpendRequest,
+} from "../../services/spendRequests";
+import { lineAmount } from "../../domain/budget";
 import { ensureFiscalYear, getEntityByCode, getSetting, setSetting, SettingKeys, setupLedger, type EntityRow } from "../../services/setup";
 
 const financeRouter = Router();
@@ -370,5 +387,233 @@ financeRouter.get(
     ok(res, await listPostingExceptions((await entityOf(req)).id, (req.Query as { includeResolved?: string }).includeResolved === "true")),
   ),
 );
+
+// ─── Budgets ────────────────────────────────────────────────────────────────
+
+const Uuid = z.uuid().nullish();
+const DimFields = { fundId: Uuid, projectId: Uuid, eventId: Uuid, chapterId: Uuid, committeeId: Uuid, departmentId: Uuid };
+const BudgetLine = z.object({ accountId: z.uuid(), amount: Money, note: z.string().trim().max(300).optional(), ...DimFields }).strict();
+
+financeRouter.get("/budgets", need(P.BUDGET_READ), wrap(async (req, res) => ok(res, await listBudgets((await entityOf(req)).id))));
+
+async function budgetInEntity(req: Request) {
+  const entity = await entityOf(req);
+  const b = await getBudget((req.Params as { id: string }).id);
+  if (!b || b.entityId !== entity.id) throw new ApiError("Budget not found", 404);
+  return b;
+}
+
+financeRouter.get("/budgets/:id", need(P.BUDGET_READ), validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await budgetInEntity(req))));
+
+financeRouter.post(
+  "/budgets",
+  need(P.BUDGET_MANAGE),
+  idempotent(),
+  validateBody(
+    z.object({
+      year: z.number().int().min(2020).max(2100),
+      name: z.string().trim().min(3).max(120),
+      controlLevel: z.enum(["HARD", "SOFT"]).default("HARD"),
+      notes: z.string().trim().max(2000).optional(),
+      lines: z.array(BudgetLine).max(2000).optional(),
+      copyFromApproved: z.boolean().optional(),
+    }),
+  ),
+  wrap(async (req, res) => {
+    const b = await createBudgetDraft((await entityOf(req)).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getBudget(b.id), 201, `Draft budget v${b.version} saved`);
+  }),
+);
+
+financeRouter.put(
+  "/budgets/:id/lines",
+  need(P.BUDGET_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ lines: z.array(BudgetLine).max(2000) })),
+  wrap(async (req, res) => {
+    await budgetInEntity(req);
+    await replaceBudgetLines((req.Params as { id: string }).id, (req.Body as { lines: z.infer<typeof BudgetLine>[] }).lines, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getBudget((req.Params as { id: string }).id));
+  }),
+);
+
+financeRouter.post(
+  "/budgets/:id/submit",
+  need(P.BUDGET_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    await budgetInEntity(req);
+    const b = await submitBudget((req.Params as { id: string }).id, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getBudget(b.id), 200, b.status === "APPROVED" ? "Budget approved" : "Sent for approval");
+  }),
+);
+
+for (const [path, decision] of [["approve", "APPROVE"], ["reject", "REJECT"], ["return", "RETURN"]] as const) {
+  financeRouter.post(
+    `/budgets/:id/${path}`,
+    validateParams(z.object({ id: z.uuid() })),
+    validateBody(z.object({ comment: z.string().trim().max(1000).optional() })),
+    wrap(async (req, res) => {
+      await budgetInEntity(req);
+      const { budget, outcome } = await decideBudget((req.Params as { id: string }).id, decision, (req.Body as { comment?: string }).comment, actorFromRequest(req), getAuthState(req), requestContextFrom(req));
+      if (outcome === "INVALIDATED") throw new ApiError("The budget changed after it was submitted; it went back to draft.", 409, "INVALIDATED");
+      ok(res, await getBudget(budget.id), 200, `Budget ${outcome.toLowerCase()}`);
+    }),
+  );
+}
+
+financeRouter.get(
+  "/reports/budget-vs-actual",
+  need(P.BUDGET_READ),
+  validateQuery(z.object({ entity: z.string().optional(), year: z.coerce.number().int().min(2020).max(2100) })),
+  wrap(async (req, res) => ok(res, await budgetVsActual((await entityOf(req)).id, (req.Query as { year: number }).year))),
+);
+
+// ─── Spend requests ─────────────────────────────────────────────────────────
+// Anyone signed in may ask to spend; approval decides. Approvers come from the
+// active finance.spend_request policy (budget holders, FD, ED, Board).
+
+const SpendLine = z
+  .object({
+    description: z.string().trim().min(2).max(300),
+    quantity: z.string().regex(/^(0|[1-9]\d{0,11})(\.\d{1,2})?$/, "Quantity has at most 2 decimals"),
+    unitCost: z.string().regex(/^(0|[1-9]\d{0,11})(\.\d{1,2})?$/, "Unit cost has at most 2 decimals"),
+    accountId: z.uuid(),
+    ...DimFields,
+  })
+  .strict();
+const SpendBody = z.object({
+  title: z.string().trim().min(3).max(150),
+  purpose: z.string().trim().min(3).max(2000),
+  neededBy: DateStr.nullish(),
+  requestDate: DateStr.optional(),
+  lines: z.array(SpendLine).min(1).max(100),
+});
+
+async function canSeeAllSpend(req: Request) {
+  return (await checkPermission(req, P.SPEND_READ, inEntity)).allowed;
+}
+
+async function spendRequestFor(req: Request) {
+  const entity = await entityOf(req);
+  const r = await getSpendRequest((req.Params as { id: string }).id);
+  if (!r || r.entityId !== entity.id) throw new ApiError("Spend request not found", 404);
+  const me = req.User!.constituentId;
+  if (r.requestedBy === me || (await canSeeAllSpend(req))) return r;
+  // Approvers with a pending step on it may open it too.
+  if (r.workflowInstanceId) {
+    const tasks = await listMyTasks(actorFromRequest(req), 500);
+    if (tasks.some((t) => t.instance.id === r.workflowInstanceId)) return r;
+  }
+  throw new ApiError("Spend request not found", 404);
+}
+
+financeRouter.post(
+  "/spend-requests/check",
+  validateBody(z.object({ requestDate: DateStr.optional(), lines: z.array(SpendLine).min(1).max(100) })),
+  wrap(async (req, res) => {
+    const entity = await entityOf(req);
+    const b = req.Body as { requestDate?: string; lines: z.infer<typeof SpendLine>[] };
+    const proposed = b.lines.map((l) => ({ ...l, amount: lineAmount(l.quantity, l.unitCost) }));
+    ok(res, await checkAvailability(dbClient.db, entity.id, b.requestDate ?? new Date().toISOString().slice(0, 10), proposed));
+  }),
+);
+
+financeRouter.get(
+  "/spend-requests",
+  validateQuery(
+    z.object({
+      entity: z.string().optional(),
+      mine: z.enum(["true", "false"]).optional(),
+      status: z.enum(["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "CANCELLED", "CLOSED"]).optional(),
+      limit: z.coerce.number().int().min(1).max(500).optional(),
+    }),
+  ),
+  wrap(async (req, res) => {
+    const q = req.Query as { mine?: string; status?: string; limit?: number };
+    const all = q.mine !== "true" && (await canSeeAllSpend(req));
+    ok(res, await listSpendRequests({ entityId: (await entityOf(req)).id, requestedBy: all ? undefined : req.User!.constituentId, status: q.status, limit: q.limit }));
+  }),
+);
+
+financeRouter.get("/spend-requests/:id", validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await spendRequestFor(req))));
+
+financeRouter.get(
+  "/spend-requests/:id/availability",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    await spendRequestFor(req);
+    ok(res, await previewAvailability((req.Params as { id: string }).id));
+  }),
+);
+
+financeRouter.post(
+  "/spend-requests",
+  idempotent(),
+  validateBody(SpendBody),
+  wrap(async (req, res) => {
+    const r = await createSpendRequest((await entityOf(req)).id, req.Body as z.infer<typeof SpendBody>, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getSpendRequest(r.id), 201, "Draft saved");
+  }),
+);
+
+financeRouter.put(
+  "/spend-requests/:id",
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(SpendBody),
+  wrap(async (req, res) => {
+    await spendRequestFor(req);
+    const r = await updateSpendRequest((req.Params as { id: string }).id, req.Body as z.infer<typeof SpendBody>, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getSpendRequest(r.id));
+  }),
+);
+
+financeRouter.post(
+  "/spend-requests/:id/submit",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    await spendRequestFor(req);
+    const { request: r, availability } = await submitSpendRequest((req.Params as { id: string }).id, actorFromRequest(req), requestContextFrom(req));
+    ok(res, { request: await getSpendRequest(r.id), availability }, 200, r.status === "APPROVED" ? `${r.number} approved` : `${r.number} sent for approval`);
+  }),
+);
+
+financeRouter.post(
+  "/spend-requests/:id/cancel",
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(3).max(500) })),
+  wrap(async (req, res) => {
+    await spendRequestFor(req);
+    ok(res, await cancelSpendRequest((req.Params as { id: string }).id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)));
+  }),
+);
+
+financeRouter.post(
+  "/spend-requests/:id/close",
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(3).max(500) })),
+  wrap(async (req, res) => {
+    const r = await spendRequestFor(req);
+    const isRequester = r.requestedBy === req.User!.constituentId;
+    if (!isRequester && !(await checkPermission(req, P.SPEND_APPROVE_FD, inEntity)).allowed) {
+      throw new ApiError("Only the requester or the Finance Director can close this request", 403);
+    }
+    ok(res, await closeSpendRequest(r.id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)), 200, "Request closed; unused budget released");
+  }),
+);
+
+for (const [path, decision] of [["approve", "APPROVE"], ["reject", "REJECT"], ["return", "RETURN"]] as const) {
+  financeRouter.post(
+    `/spend-requests/:id/${path}`,
+    validateParams(z.object({ id: z.uuid() })),
+    validateBody(z.object({ comment: z.string().trim().max(1000).optional() })),
+    wrap(async (req, res) => {
+      const r = await spendRequestFor(req);
+      const { request: updated, outcome } = await decideSpendRequest(r.id, decision, (req.Body as { comment?: string }).comment, actorFromRequest(req), getAuthState(req), requestContextFrom(req));
+      if (outcome === "INVALIDATED") throw new ApiError("The request changed after it was submitted; it went back to draft.", 409, "INVALIDATED");
+      ok(res, await getSpendRequest(updated.id), 200, outcome === "APPROVED" ? `${updated.number} approved; budget committed` : outcome === "PENDING" ? "Approved; sent to the next approver" : `Request ${outcome.toLowerCase()}`);
+    }),
+  );
+}
 
 export default financeRouter;
