@@ -52,6 +52,10 @@ function toParamContent(content: ChatMessage["content"]): string | BetaContentBl
     switch (b.type) {
       case "text":
         return { type: "text", text: b.text };
+      case "attachment":
+        return b.mediaType === "application/pdf"
+          ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: b.base64 }, title: b.label }
+          : { type: "image", source: { type: "base64", media_type: b.mediaType, data: b.base64 } };
       case "tool_use":
         return { type: "tool_use", id: b.id, name: b.name, input: b.input as Record<string, unknown> };
       case "tool_result":

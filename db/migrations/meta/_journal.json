@@ -246,6 +246,13 @@
       "when": 1795108451081,
       "tag": "0034_finance_budgets_spend",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1795109435010,
+      "tag": "0035_finance_expense_claims",
+      "breakpoints": true
     }
   ]
 }

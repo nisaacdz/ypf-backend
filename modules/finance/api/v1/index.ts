@@ -49,6 +49,12 @@ import {
   updateSpendRequest,
 } from "../../services/spendRequests";
 import { lineAmount } from "../../domain/budget";
+import multer from "multer";
+import { findDuplicates, MAX_RECEIPT_BYTES, uploadReceipt } from "../../services/receipts";
+import { CLAIM_POLICY_SETTING, cancelClaim, createClaim, decideClaim, evaluateClaim, getClaim, listClaims, markClaimPaid, submitClaim, updateClaim } from "../../services/claims";
+import { DEFAULT_CLAIM_POLICY } from "../../domain/claimPolicy";
+import { ExpenseLines, ExpenseClaims, Receipts } from "../../db/schema";
+import { eq } from "drizzle-orm";
 import { ensureFiscalYear, getEntityByCode, getSetting, setSetting, SettingKeys, setupLedger, type EntityRow } from "../../services/setup";
 
 const financeRouter = Router();
@@ -615,5 +621,193 @@ for (const [path, decision] of [["approve", "APPROVE"], ["reject", "REJECT"], ["
     }),
   );
 }
+
+// ─── Receipts & expense claims ──────────────────────────────────────────────
+// Anyone signed in can claim their own out-of-pocket spending.
+
+const receiptUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_RECEIPT_BYTES, files: 1 } }).single("file");
+
+financeRouter.post(
+  "/receipts",
+  (req, res, next) =>
+    receiptUpload(req, res, (err: unknown) => {
+      if (err instanceof multer.MulterError) return next(new ApiError(err.code === "LIMIT_FILE_SIZE" ? "Receipts must be 8 MB or smaller" : "Upload one file in the 'file' field", 400));
+      return next(err as Error | undefined);
+    }),
+  wrap(async (req, res) => {
+    if (!req.file) throw new ApiError("Attach the receipt in a form field named 'file'", 400);
+    const result = await uploadReceipt((await entityOf(req)).id, { buffer: req.file.buffer, originalname: req.file.originalname }, actorFromRequest(req));
+    ok(
+      res,
+      {
+        receipt: result.receipt,
+        suggestedAccountId: result.suggestedAccountId,
+        duplicates: result.duplicates,
+      },
+      201,
+      result.receipt.extractionStatus === "DONE" ? "Receipt read. Check the details before you submit." : "Receipt saved. Fill in the details.",
+    );
+  }),
+);
+
+financeRouter.get(
+  "/receipts/:id/duplicates",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    const [r] = await dbClient.db.select().from(Receipts).where(eq(Receipts.id, (req.Params as { id: string }).id));
+    if (!r || (r.uploadedBy !== req.User!.constituentId && !(await checkPermission(req, P.CLAIM_READ, inEntity)).allowed)) throw new ApiError("Receipt not found", 404);
+    ok(res, await findDuplicates(r));
+  }),
+);
+
+const ClaimLine = z
+  .object({
+    expenseDate: DateStr,
+    merchant: z.string().trim().min(1).max(200),
+    description: z.string().trim().min(2).max(500),
+    amount: Money,
+    accountId: z.uuid(),
+    receiptId: z.uuid().nullish(),
+    justification: z.string().trim().max(1000).nullish(),
+    ...DimFields,
+  })
+  .strict();
+const ClaimBody = z.object({ title: z.string().trim().min(3).max(150), spendRequestId: z.uuid().nullish(), lines: z.array(ClaimLine).min(1).max(100) });
+
+async function claimFor(req: Request) {
+  const entity = await entityOf(req);
+  const c = await getClaim((req.Params as { id: string }).id);
+  if (!c || c.entityId !== entity.id) throw new ApiError("Claim not found", 404);
+  if (c.claimantId === req.User!.constituentId || (await checkPermission(req, P.CLAIM_READ, inEntity)).allowed) return c;
+  if (c.workflowInstanceId) {
+    const tasks = await listMyTasks(actorFromRequest(req), 500);
+    if (tasks.some((t) => t.instance.id === c.workflowInstanceId)) return c;
+  }
+  throw new ApiError("Claim not found", 404);
+}
+
+financeRouter.get(
+  "/claims",
+  validateQuery(
+    z.object({
+      entity: z.string().optional(),
+      mine: z.enum(["true", "false"]).optional(),
+      status: z.enum(["DRAFT", "PENDING_APPROVAL", "APPROVED", "PAID", "REJECTED", "CANCELLED"]).optional(),
+      limit: z.coerce.number().int().min(1).max(500).optional(),
+    }),
+  ),
+  wrap(async (req, res) => {
+    const q = req.Query as { mine?: string; status?: string; limit?: number };
+    const all = q.mine !== "true" && (await checkPermission(req, P.CLAIM_READ, inEntity)).allowed;
+    ok(res, await listClaims({ entityId: (await entityOf(req)).id, claimantId: all ? undefined : req.User!.constituentId, status: q.status, limit: q.limit }));
+  }),
+);
+
+financeRouter.get("/claims/:id", validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await claimFor(req))));
+
+financeRouter.get(
+  "/claims/:id/check",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    const c = await claimFor(req);
+    const [row] = await dbClient.db.select().from(ExpenseClaims).where(eq(ExpenseClaims.id, c.id));
+    const lines = await dbClient.db.select().from(ExpenseLines).where(eq(ExpenseLines.claimId, c.id));
+    ok(res, await evaluateClaim(dbClient.db, row, lines));
+  }),
+);
+
+financeRouter.post(
+  "/claims",
+  idempotent(),
+  validateBody(ClaimBody),
+  wrap(async (req, res) => {
+    const c = await createClaim((await entityOf(req)).id, req.Body as z.infer<typeof ClaimBody>, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getClaim(c.id), 201, "Draft saved");
+  }),
+);
+
+financeRouter.put(
+  "/claims/:id",
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(ClaimBody),
+  wrap(async (req, res) => {
+    await claimFor(req);
+    const c = await updateClaim((req.Params as { id: string }).id, req.Body as z.infer<typeof ClaimBody>, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getClaim(c.id));
+  }),
+);
+
+financeRouter.post(
+  "/claims/:id/submit",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    await claimFor(req);
+    const { claim, policy, availability } = await submitClaim((req.Params as { id: string }).id, actorFromRequest(req), requestContextFrom(req));
+    ok(res, { claim: await getClaim(claim.id), policy, availability }, 200, claim.status === "APPROVED" ? `${claim.number} approved` : `${claim.number} sent for approval`);
+  }),
+);
+
+financeRouter.post(
+  "/claims/:id/cancel",
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(3).max(500) })),
+  wrap(async (req, res) => {
+    await claimFor(req);
+    ok(res, await cancelClaim((req.Params as { id: string }).id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)));
+  }),
+);
+
+for (const [path, decision] of [["approve", "APPROVE"], ["reject", "REJECT"], ["return", "RETURN"]] as const) {
+  financeRouter.post(
+    `/claims/:id/${path}`,
+    validateParams(z.object({ id: z.uuid() })),
+    validateBody(z.object({ comment: z.string().trim().max(1000).optional() })),
+    wrap(async (req, res) => {
+      const c = await claimFor(req);
+      const { claim, outcome } = await decideClaim(c.id, decision, (req.Body as { comment?: string }).comment, actorFromRequest(req), getAuthState(req), requestContextFrom(req));
+      if (outcome === "INVALIDATED") throw new ApiError("The claim changed after it was submitted; it went back to draft.", 409, "INVALIDATED");
+      ok(res, await getClaim(claim.id), 200, outcome === "APPROVED" ? `${claim.number} approved and posted` : outcome === "PENDING" ? "Approved; sent to the next approver" : `Claim ${outcome.toLowerCase()}`);
+    }),
+  );
+}
+
+financeRouter.post(
+  "/claims/:id/pay",
+  need(P.CLAIM_PAY),
+  idempotent(),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ paidFrom: z.enum(["BANK", "MOMO", "PETTY_CASH"]), paidOn: DateStr, reference: z.string().trim().min(3).max(200) })),
+  wrap(async (req, res) => {
+    const c = await claimFor(req);
+    const paid = await markClaimPaid(c.id, req.Body as { paidFrom: "BANK" | "MOMO" | "PETTY_CASH"; paidOn: string; reference: string }, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getClaim(paid.id), 200, `${paid.number} marked as paid`);
+  }),
+);
+
+financeRouter.get(
+  "/settings/claim-policy",
+  wrap(async (req, res) => {
+    const entity = await entityOf(req);
+    ok(res, { ...DEFAULT_CLAIM_POLICY, ...((await getSetting<object>(entity.id, CLAIM_POLICY_SETTING)) ?? {}) });
+  }),
+);
+
+financeRouter.put(
+  "/settings/claim-policy",
+  need(P.LEDGER_CONFIGURE),
+  validateBody(
+    z.object({
+      receiptRequiredAbove: Money,
+      maxReceiptAgeDays: z.number().int().min(7).max(365),
+      reason: z.string().trim().min(3).max(500),
+    }),
+  ),
+  wrap(async (req, res) => {
+    const entity = await entityOf(req);
+    const { reason, ...value } = req.Body as { receiptRequiredAbove: string; maxReceiptAgeDays: number; reason: string };
+    await setSetting(entity.id, CLAIM_POLICY_SETTING, value, actorFromRequest(req), reason);
+    ok(res, value, 200, "Claim policy updated");
+  }),
+);
 
 export default financeRouter;

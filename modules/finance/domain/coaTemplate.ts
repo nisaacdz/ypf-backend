@@ -50,6 +50,7 @@ export const NPO_GHANA_COA: TemplateAccount[] = [
   // ── Liabilities ──
   H("2000", "Liabilities", "LIABILITY"),
   { code: "2100", name: "Accounts payable", type: "LIABILITY", parent: "2000", isControl: true },
+  { code: "2150", name: "Staff and volunteer claims payable", type: "LIABILITY", parent: "2000", isControl: true, description: "Approved expense claims not yet reimbursed" },
   { code: "2200", name: "Accrued expenses", type: "LIABILITY", parent: "2000" },
   H("2300", "Payroll liabilities", "LIABILITY", "2000"),
   { code: "2310", name: "PAYE payable", type: "LIABILITY", parent: "2300", isControl: true },
@@ -119,4 +120,5 @@ export const POSTING_ACCOUNTS = {
   DONATIONS_RESTRICTED: "4110",
   DUES: "4200",
   SHOP_SALES: "4300",
+  CLAIMS_PAYABLE: "2150",
 } as const;

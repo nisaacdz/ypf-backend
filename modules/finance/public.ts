@@ -3,8 +3,10 @@
  * only from "@/modules/finance/public".
  */
 import { registerFinancePolicies } from "./policies";
+import { registerFinanceAi } from "./ai";
 
 registerFinancePolicies();
+registerFinanceAi();
 
 export {
   FinancePermissions,
@@ -13,6 +15,7 @@ export {
   DEFAULT_MANUAL_JOURNAL_POLICY,
   DEFAULT_SPEND_REQUEST_POLICY,
   DEFAULT_BUDGET_POLICY,
+  DEFAULT_EXPENSE_CLAIM_POLICY,
 } from "./policies";
 export { postSystemJournal, reverseJournal } from "./services/journals";
 export type { SystemJournalInput } from "./services/journals";

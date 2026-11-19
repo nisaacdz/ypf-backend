@@ -90,7 +90,7 @@ export type { AiResult, AiStatus, AiTool, GenerateInput, RunWithToolsInput } fro
 export { restorePii } from "./ai/redaction";
 export type { UntrustedDocument } from "./ai/untrusted";
 export { FakeProvider } from "./ai/providers/fake";
-export type { AiProvider } from "./ai/types";
+export type { AiProvider, AttachmentMediaType } from "./ai/types";
 
 // Shared kernel tables other modules may reference (FKs, joins)
 export { LegalEntities } from "./db/schema";

@@ -409,3 +409,106 @@ export const Commitments = fin.table(
       .where(sql`status = 'OPEN'`),
   ],
 );
+
+// ─── Receipts ───────────────────────────────────────────────────────────────
+//
+// Every uploaded receipt image/PDF, re-encoded (EXIF stripped) and
+// fingerprinted: sha256 catches the same file twice; dHash (64-bit
+// perceptual hash, hex) catches the same receipt photographed twice.
+export const Receipts = fin.table(
+  "receipts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    uploadedBy: uuid("uploaded_by").notNull(),
+    documentExternalId: text("document_external_id").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer().notNull(),
+    sha256: text().notNull(),
+    dhash: text(),
+    // NONE | DONE | FAILED | UNAVAILABLE
+    extractionStatus: text("extraction_status").notNull().default("NONE"),
+    extraction: jsonb(),
+    aiInteractionId: uuid("ai_interaction_id"),
+    merchant: text(),
+    receiptDate: date("receipt_date", { mode: "string" }),
+    total: money("total"),
+    currency: text(),
+    receiptNumber: text("receipt_number"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("receipts_sha_idx").on(t.entityId, t.sha256),
+    index("receipts_entity_created_idx").on(t.entityId, t.createdAt),
+  ],
+);
+
+// ─── Expense claims ─────────────────────────────────────────────────────────
+export const ExpenseClaims = fin.table(
+  "expense_claims",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    number: text().unique(), // EC-GH-2026-000001, at submission
+    title: text().notNull(),
+    claimantId: uuid("claimant_id").notNull(),
+    spendRequestId: uuid("spend_request_id").references(() => SpendRequests.id, { onDelete: "restrict" }),
+    currency: text().notNull(),
+    total: money("total").notNull(),
+    // DRAFT | PENDING_APPROVAL | APPROVED | PAID | REJECTED | CANCELLED
+    status: text().notNull().default("DRAFT"),
+    overBudget: boolean("over_budget").notNull().default(false),
+    policyFlags: jsonb("policy_flags"),
+    workflowInstanceId: uuid("workflow_instance_id"),
+    accrualJournalId: uuid("accrual_journal_id"),
+    paymentJournalId: uuid("payment_journal_id"),
+    paidBy: uuid("paid_by"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    paymentReference: text("payment_reference"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("expense_claims_claimant_idx").on(t.claimantId, t.createdAt),
+    index("expense_claims_status_idx").on(t.entityId, t.status),
+  ],
+);
+
+export const ExpenseLines = fin.table(
+  "expense_lines",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    claimId: uuid("claim_id")
+      .notNull()
+      .references(() => ExpenseClaims.id, { onDelete: "cascade" }),
+    lineNo: integer("line_no").notNull(),
+    expenseDate: date("expense_date", { mode: "string" }).notNull(),
+    merchant: text().notNull(),
+    description: text().notNull(),
+    amount: money("amount").notNull(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    fundId: uuid("fund_id").references(() => Funds.id, { onDelete: "restrict" }),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    eventId: uuid("event_id").references(() => Events.id, { onDelete: "restrict" }),
+    chapterId: uuid("chapter_id").references(() => Chapters.id, { onDelete: "restrict" }),
+    committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
+    departmentId: uuid("department_id"),
+    receiptId: uuid("receipt_id").references(() => Receipts.id, { onDelete: "restrict" }),
+    // Why a policy flag is acceptable (required for JUSTIFY flags)
+    justification: text(),
+    flags: jsonb(),
+  },
+  (t) => [
+    uniqueIndex("expense_lines_order_unique").on(t.claimId, t.lineNo),
+    // One receipt can back only one claim line.
+    uniqueIndex("expense_lines_receipt_unique").on(t.receiptId).where(sql`receipt_id IS NOT NULL`),
+  ],
+);

@@ -6,8 +6,12 @@
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
+export type AttachmentMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "application/pdf";
+
 export type ContentBlock =
   | { type: "text"; text: string }
+  /** An image or PDF the model should read (e.g. a receipt photo). */
+  | { type: "attachment"; mediaType: AttachmentMediaType; base64: string; label: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "tool_result"; toolUseId: string; content: string; isError?: boolean };
 

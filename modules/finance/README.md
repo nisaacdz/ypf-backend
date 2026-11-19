@@ -4,7 +4,7 @@ The general ledger of YPF Finance. Design: `../../../finance-management/`.
 Built on the platform core (`../core`). Outside this folder, import only
 `@/modules/finance/public` (or `@/modules/finance/routes` for the router).
 
-## What's here (Finance slices 1–2: the books, budgets and spend control)
+## What's here (Finance slices 1–3: the books, budgets and spend control, expense claims)
 
 | Piece | Where | Guarantees |
 |---|---|---|
@@ -31,6 +31,18 @@ Built on the platform core (`../core`). Outside this folder, import only
 Default policies to activate (two different people, via `/api/v1/core/workflows/policies`):
 `DEFAULT_SPEND_REQUEST_POLICY` (≤ GHS 2,000 budget holder · ≤ 20,000 + FD · ≤ 100,000 + ED · above + Board Treasurer; small over-budget requests + FD) and `DEFAULT_BUDGET_POLICY`.
 
+### Slice 3: expense claims and AI receipt reading
+
+| Piece | Where | Guarantees |
+|---|---|---|
+| **Receipts** | `services/receipts.ts`, migration 0035 | Type sniffed from the bytes (JPEG, PNG, WebP or PDF; ≤ 8 MB). Images are re-encoded (auto-rotate, ≤ 2000 px, JPEG), which **strips EXIF/GPS metadata**. Stored with **sha256** (exact copy) and **dHash** (the same receipt photographed again). A receipt can back only one claim line (unique index) and only the person who uploaded it can claim it. |
+| **AI receipt reading** | `ai.ts` (prompt `finance.receipt_extract` v1, feature `finance.receipt_extraction`) | Claude reads the photo or PDF through the core AI gateway (image/PDF attachments added to the gateway this slice). It returns merchant, date, total, currency, receipt number, taxes, items, confidence per field, notes on signs of editing, and a **suggested expense account** from the chart of accounts. Output is schema-validated. If AI is off, over quota or fails, the upload still works and the person types the details. Images can't be redacted, so the interaction log records them as `UNREDACTED_ATTACHMENTS`. |
+| **Duplicates** | `findDuplicates` | Across every active claim in the entity: identical file (**EXACT**), the same photo within 6 bits of perceptual hash, or the same merchant + date + total (**NEAR**). |
+| **Claim policy** | `domain/claimPolicy.ts`; thresholds in `PUT settings/claim-policy` | **BLOCK:** future dates, an exact duplicate receipt. **JUSTIFY** (allowed with a written reason, flagged to approvers): no receipt above GHS 50, older than 90 days, amount above the receipt total, a different receipt currency or date, a near-duplicate. |
+| **Budget** | `services/claims.ts` | A claim against an **approved spend request** draws down that request's commitments (closing them when used up); only any excess is budget-checked. Other claims are budget-checked like spend requests (hard budgets refuse). Re-checked at final approval. |
+| **Approval** | workflow `finance.expense_claim`, `DEFAULT_EXPENSE_CLAIM_POLICY` | The budget holder approves within their scope and limit. The Finance Director also reviews claims over GHS 2,000 and any claim with policy flags or over budget. Claimants can't approve their own. Edits after submission invalidate the approval. |
+| **Ledger** | | On approval: **Dr expense lines (with fund/project/…), Cr 2150 claims payable** (new control account; re-run setup to add it to existing ledgers). On payment: **Dr 2150, Cr bank / MoMo / petty cash** with a reference. Whoever records payment can't be the claimant or an approver. Approved and paid claim lines are locked by a DB trigger. |
+
 ## API (`/api/v1/finance`, `?entity=GH` by default)
 
 `POST setup` · `GET settings` · `PUT settings/revenue-sync-start-date` ·
@@ -40,6 +52,8 @@ Default policies to activate (two different people, via `/api/v1/core/workflows/
 `GET reports/trial-balance?to=&from=&fundId=` · `GET reports/general-ledger?accountId=&from=&to=` ·
 `POST ledger/sync` · `GET ledger/exceptions` ·
 `GET/POST budgets` · `GET budgets/:id` · `PUT budgets/:id/lines` · `POST budgets/:id/{submit,approve,reject,return}` · `GET reports/budget-vs-actual?year=` ·
+`POST receipts` (multipart `file`) · `GET receipts/:id/duplicates` ·
+`GET/POST claims` · `GET/PUT claims/:id` · `GET claims/:id/check` · `POST claims/:id/{submit,approve,reject,return,cancel}` · `POST claims/:id/pay` (treasurer; Idempotency-Key) · `GET/PUT settings/claim-policy` ·
 `POST spend-requests/check` (preview, nothing saved) · `GET/POST spend-requests` · `GET/PUT spend-requests/:id` · `GET spend-requests/:id/availability` · `POST spend-requests/:id/{submit,approve,reject,return,cancel,close}`
 
 ## Going live
@@ -56,7 +70,9 @@ Default policies to activate (two different people, via `/api/v1/core/workflows/
 - **Single entity:** sub-ledger transactions don't record an entity yet, so the sync assumes one ledger (YPF Ghana). Add an entity link before a second country goes live.
 - **Paystack fees and settlements:** fees and bank settlements aren't posted yet; Paystack clearing (1105) grows until settlement sync is built.
 - **Older spend records:** existing `finance.expenditures` and the committee `budget_requests` aren't posted or migrated. Spend requests replace budget requests; claims, bills and payment vouchers (Finance slice 3) will consume commitments.
-- **Commitment consumption:** commitments are released only by closing the request until claims and bills (slice 3) consume them.
+- **Commitment consumption:** expense claims draw down commitments; supplier bills (slice 4) will too.
+- **Reimbursement is recorded, not sent:** treasury pays outside the system and records it. Paystack/MoMo payouts arrive with payment vouchers.
+- **Cash advances and petty cash** are the next slice (3b).
 - **Budgets by month:** budgets are annual amounts; monthly phasing and virements between lines come later.
 - **Performance:** balances are summed from lines on demand. Add materialised balances and RLS policies on `fin.*` before data volume grows.
 - **Multi-currency:** foreign-currency postings go to exceptions for now.

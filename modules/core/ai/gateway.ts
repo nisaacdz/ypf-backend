@@ -34,7 +34,7 @@ import { checkGrounding } from "./grounding";
 import { AnthropicProvider } from "./providers/anthropic";
 import { redactDeep, redactPii } from "./redaction";
 import { getAiFeature, getPrompt, toStrictJsonSchema, type PromptDef } from "./registry";
-import { AiProviderError, type AiProvider, type ChatMessage, type ContentBlock, type ProviderUsage } from "./types";
+import { AiProviderError, type AiProvider, type AttachmentMediaType, type ChatMessage, type ContentBlock, type ProviderUsage } from "./types";
 import { UNTRUSTED_CONTENT_RULES, wrapUntrusted, type UntrustedDocument } from "./untrusted";
 
 // ─── Provider ───────────────────────────────────────────────────────────────
@@ -147,6 +147,7 @@ async function prepare(
   actor: Actor,
   input: string,
   documents: UntrustedDocument[] | undefined,
+  attachmentCount = 0,
 ): Promise<Prepared> {
   const prompt = getPrompt(promptRef);
   if (!prompt) throw new ApiError(`Unknown AI prompt "${promptRef}"`, 500);
@@ -175,7 +176,7 @@ async function prepare(
   const redacted = redactPii(combined);
   const counts: Record<string, number> = { ...redacted.counts };
   const piiMap = redacted.map;
-  const hasDocuments = !!documents && documents.length > 0;
+  const hasDocuments = (!!documents && documents.length > 0) || attachmentCount > 0;
 
   const systemParts = [prompt.system];
   if (hasDocuments) systemParts.push(UNTRUSTED_CONTENT_RULES);
@@ -252,10 +253,32 @@ export interface GenerateInput {
   input: string;
   /** Outside content: OCR text, emails, CVs. Delimited as untrusted data. */
   documents?: UntrustedDocument[];
+  /**
+   * Images or PDFs for the model to read (receipts, invoices). These can't be
+   * redacted, so only send files that belong in the prompt's data class.
+   * They are treated as untrusted, like documents.
+   */
+  attachments?: { label: string; mediaType: AttachmentMediaType; base64: string }[];
+}
+
+const MAX_ATTACHMENTS = 5;
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+
+function userContent(text: string, attachments: GenerateInput["attachments"]): ChatMessage["content"] {
+  if (!attachments || attachments.length === 0) return text;
+  if (attachments.length > MAX_ATTACHMENTS) throw new ApiError(`At most ${MAX_ATTACHMENTS} files per AI request`, 400);
+  for (const a of attachments) {
+    if (Buffer.byteLength(a.base64, "base64") > MAX_ATTACHMENT_BYTES) throw new ApiError("Files sent to AI must be 8 MB or smaller", 400);
+  }
+  return [
+    ...attachments.map((a): ContentBlock => ({ type: "attachment", mediaType: a.mediaType, base64: a.base64, label: a.label })),
+    { type: "text", text },
+  ];
 }
 
 export async function generate<T = unknown>(args: GenerateInput): Promise<AiResult<T>> {
-  const p = await prepare(args.prompt, args.actor, args.input, args.documents);
+  const p = await prepare(args.prompt, args.actor, args.input, args.documents, args.attachments?.length ?? 0);
+  const content = userContent(p.firstMessage, args.attachments);
   const started = Date.now();
   const base = {
     feature: p.prompt.feature,
@@ -265,7 +288,7 @@ export async function generate<T = unknown>(args: GenerateInput): Promise<AiResu
     actorId: args.actor.type === "USER" ? args.actor.constituentId : null,
     actorType: args.actor.type,
     inputHash: p.inputHash,
-    redactions: p.redactions,
+    redactions: args.attachments?.length ? { ...p.redactions, UNREDACTED_ATTACHMENTS: args.attachments.length } : p.redactions,
     injectionSignals: p.injectionSignals.length ? p.injectionSignals : null,
   };
 
@@ -274,7 +297,7 @@ export async function generate<T = unknown>(args: GenerateInput): Promise<AiResu
     res = await getAiProvider().complete({
       model: p.prompt.model ?? variables.services.ai.defaultModel,
       system: p.system,
-      messages: [{ role: "user", content: p.firstMessage }],
+      messages: [{ role: "user", content }],
       maxTokens: p.prompt.maxTokens,
       effort: p.prompt.effort,
       jsonSchema: p.prompt.output ? toStrictJsonSchema(p.prompt.output) : undefined,
@@ -342,14 +365,14 @@ export interface RunWithToolsInput extends GenerateInput {
 const MAX_TOOL_RESULT_CHARS = 50_000;
 
 export async function runWithTools<T = unknown>(args: RunWithToolsInput): Promise<AiResult<T>> {
-  const p = await prepare(args.prompt, args.actor, args.input, args.documents);
+  const p = await prepare(args.prompt, args.actor, args.input, args.documents, args.attachments?.length ?? 0);
   const started = Date.now();
   const maxIterations = args.maxIterations ?? 8;
   const requireGrounding = args.requireGrounding ?? true;
   const toolsByName = new Map(args.tools.map((t) => [t.name, t]));
   const toolSpecs = args.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: toStrictJsonSchema(t.input) }));
 
-  const messages: ChatMessage[] = [{ role: "user", content: p.firstMessage }];
+  const messages: ChatMessage[] = [{ role: "user", content: userContent(p.firstMessage, args.attachments) }];
   const evidence: unknown[] = [];
   const toolCalls: { name: string; ok: boolean; ms: number; error?: string; resultChars?: number }[] = [];
   let usage = ZERO;

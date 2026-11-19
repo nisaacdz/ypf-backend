@@ -20,6 +20,10 @@ beforeAll(async () => {
   await Promise.all([emailer.initialize()]);
 });
 
-afterAll(() => {
-  logger.info("Database pool reset.");
+afterAll(async () => {
+  // Each test file gets its own pool; close it so the suite doesn't exhaust
+  // Postgres's connection limit as the number of test files grows.
+  await dbClient.pool.end({ timeout: 5 });
+  dbClient.reset();
+  logger.info("Database pool closed.");
 });

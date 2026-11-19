@@ -26,6 +26,8 @@ export const FinancePermissions = {
   SPEND_APPROVE_FD: "finance.spend.approve_fd",
   SPEND_APPROVE_EXECUTIVE: "finance.spend.approve_executive",
   SPEND_APPROVE_BOARD: "finance.spend.approve_board",
+  CLAIM_READ: "finance.claim.read",
+  CLAIM_PAY: "finance.claim.pay",
 } as const;
 
 export const FinanceRoles = {
@@ -42,6 +44,7 @@ export const FinanceWorkflows = {
   MANUAL_JOURNAL: "finance.manual_journal",
   SPEND_REQUEST: "finance.spend_request",
   BUDGET: "finance.budget",
+  EXPENSE_CLAIM: "finance.expense_claim",
 } as const;
 
 /**
@@ -108,6 +111,28 @@ export const DEFAULT_SPEND_REQUEST_POLICY = {
   ],
 };
 
+/**
+ * Suggested expense-claim policy: the budget holder approves; the Finance
+ * Director also reviews claims over GHS 2,000 and any claim with policy
+ * flags or over budget (`needsFinanceReview`).
+ */
+export const DEFAULT_EXPENSE_CLAIM_POLICY = {
+  currency: "GHS",
+  bands: [
+    {
+      upTo: "2000",
+      steps: [
+        step("Budget holder", "finance.spend.approve", { slaHours: 48 }),
+        step("Finance review", "finance.spend.approve_fd", { scope: "global", slaHours: 48, when: [{ fact: "needsFinanceReview", equals: true }] }),
+      ],
+    },
+    {
+      upTo: null,
+      steps: [step("Budget holder", "finance.spend.approve", { slaHours: 48 }), step("Finance Director", "finance.spend.approve_fd", { scope: "global", slaHours: 48 })],
+    },
+  ],
+};
+
 /** Suggested budget approval: Finance Director, then Executive Director / Board. */
 export const DEFAULT_BUDGET_POLICY = {
   currency: "GHS",
@@ -161,6 +186,9 @@ export function registerFinancePolicies(): void {
   definePermission({ key: P.SPEND_APPROVE_EXECUTIVE, module: "finance", description: "Executive Director approval step on large spend requests", rules: [notCreator()] });
   definePermission({ key: P.SPEND_APPROVE_BOARD, module: "finance", description: "Board Treasurer approval step on the largest spend requests", rules: [notCreator()] });
 
+  definePermission({ key: P.CLAIM_READ, module: "finance", description: "View everyone's expense claims" });
+  definePermission({ key: P.CLAIM_PAY, module: "finance", description: "Record reimbursement of approved expense claims", stepUp: true });
+
   const scopes = ["global", "entity"] as const;
   defineRole({
     key: FinanceRoles.DIRECTOR,
@@ -176,21 +204,21 @@ export function registerFinancePolicies(): void {
     key: FinanceRoles.ACCOUNTANT,
     module: "finance",
     label: "Accountant / Finance Officer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.TREASURER,
     module: "finance",
     label: "Treasurer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.AUDITOR,
     module: "finance",
     label: "External auditor (read-only; grant with an end date)",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ],
     scopeTypes: [...scopes],
   });
 
@@ -220,6 +248,7 @@ export function registerFinancePolicies(): void {
 
   defineWorkflow({ docType: FinanceWorkflows.SPEND_REQUEST, module: "finance", label: "Spend request", resourceType: "spend_request" });
   defineWorkflow({ docType: FinanceWorkflows.BUDGET, module: "finance", label: "Budget", resourceType: "budget" });
+  defineWorkflow({ docType: FinanceWorkflows.EXPENSE_CLAIM, module: "finance", label: "Expense claim", resourceType: "expense_claim" });
 
   defineWorkflow({
     docType: FinanceWorkflows.MANUAL_JOURNAL,
