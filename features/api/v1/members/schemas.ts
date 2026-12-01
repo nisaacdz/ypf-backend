@@ -6,9 +6,17 @@ export const GetMembersQuerySchema = z.object({
   committeeId: z.uuid({ message: "Invalid committee ID format." }).optional(),
   country: z.string().optional(),
   hasTitle: z.coerce.boolean().optional(),
+  status: z.enum(["ACTIVE", "INACTIVE", "ALUMNI", "SUSPENDED"]).optional(),
   // `search` ships via PaginationQuery.shape below and is consumed by the
   // service layer's ILIKE clause across name + email + publicId.
   ...PaginationQuery.shape,
+});
+
+export const ChangeMemberStatusSchema = z.object({
+  status: z.enum(["ACTIVE", "INACTIVE", "ALUMNI", "SUSPENDED"], {
+    message: "Status must be ACTIVE, INACTIVE, ALUMNI or SUSPENDED.",
+  }),
+  reason: z.string().trim().max(500).optional(),
 });
 
 export const GetRolesQuerySchema = z.object({

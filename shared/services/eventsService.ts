@@ -66,6 +66,7 @@ export async function fetchEvents(
         scheduledEnd: schema.Events.scheduledEnd,
         location: schema.Events.location,
         objective: schema.Events.objective,
+        meetingLink: schema.Events.meetingLink,
         type: schema.Events.type,
         status: schema.Events.status,
         maxCapacity: schema.Events.maxCapacity,
@@ -107,6 +108,7 @@ export async function fetchEvents(
         schema.Events.scheduledEnd,
         schema.Events.location,
         schema.Events.objective,
+        schema.Events.meetingLink,
         schema.Events.type,
         schema.Events.status,
         schema.Projects.title,
@@ -135,6 +137,10 @@ export async function fetchEvents(
     scheduledEnd: event.scheduledEnd,
     location: event.location || undefined,
     objective: event.objective || undefined,
+    // Only whether it's online: the link itself is members-only
+    // (GET /events/:id/meeting-link) because these responses are cached and
+    // served to the public website.
+    isVirtual: Boolean(event.meetingLink),
     type: event.type,
     status: event.status,
     projectTitle: event.projectTitle || undefined,
@@ -279,6 +285,7 @@ export async function fetchEventById(
       scheduledEnd: schema.Events.scheduledEnd,
       location: schema.Events.location,
       objective: schema.Events.objective,
+      meetingLink: schema.Events.meetingLink,
       status: schema.Events.status,
       type: schema.Events.type,
       chapter: {
@@ -353,6 +360,7 @@ export async function fetchEventById(
     scheduledEnd: ypfEvent.scheduledEnd,
     location: ypfEvent.location || undefined,
     objective: ypfEvent.objective || undefined,
+    isVirtual: Boolean(ypfEvent.meetingLink),
     type: ypfEvent.type,
     status: ypfEvent.status,
     project: ypfEvent.project
@@ -413,8 +421,13 @@ export async function fetchEventById(
 
 export async function updateEvent(
   eventId: string,
-  data: z.infer<typeof UpdateEventSchema>,
+  input: z.infer<typeof UpdateEventSchema>,
 ): Promise<void> {
+  const { meetingLink, ...rest } = input;
+  const data = {
+    ...rest,
+    ...(meetingLink !== undefined ? { meetingLink: meetingLink || null } : {}),
+  };
   const [updatedEvent] = await dbClient.db
     .update(schema.Events)
     .set(data)
@@ -463,7 +476,7 @@ export async function createEvent(
 ): Promise<{ id: string } | null> {
   const [createdEvent] = await dbClient.db
     .insert(schema.Events)
-    .values(newEvent)
+    .values({ ...newEvent, meetingLink: newEvent.meetingLink || null })
     .returning({ id: schema.Events.id });
 
   return createdEvent ?? null;
@@ -560,4 +573,15 @@ export async function fetchEventAttendees(
     pageSize,
     total: Number(totalRow ?? 0),
   };
+}
+
+/** Members-only: the online meeting link for an event, or null. */
+export async function getEventMeetingLink(eventId: string): Promise<string | null> {
+  const [row] = await dbClient.db
+    .select({ meetingLink: schema.Events.meetingLink })
+    .from(schema.Events)
+    .where(eq(schema.Events.id, eventId))
+    .limit(1);
+  if (!row) throw new ApiError("Event not found", 404);
+  return row.meetingLink ?? null;
 }

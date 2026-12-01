@@ -7,7 +7,7 @@ import {
   ProjectMedia,
   ProjectEnrollments,
 } from "@/db/schema/activities";
-import { Media, Chapters } from "@/db/schema/core";
+import { Media, Chapters, Committees } from "@/db/schema/core";
 import * as mediaUtils from "@/shared/utils/files";
 import { eq, and, ne, ilike, count, asc, desc, isNull, isNotNull, sql } from "drizzle-orm";
 import z from "zod";
@@ -68,10 +68,13 @@ export async function fetchProjects(
         // duplicate project rows — one project always = one result row.
         featuredMediumExternalId: sql<string | null>`min(${Media.externalId})`,
         chapterName: Chapters.name,
+        committeeId: Committees.id,
+        committeeName: Committees.name,
         enrollmentCount: sql<number>`count(distinct ${ProjectEnrollments.id})::int`,
       })
       .from(Projects)
       .leftJoin(Chapters, eq(Projects.chapterId, Chapters.id))
+      .leftJoin(Committees, eq(Projects.committeeId, Committees.id))
       .leftJoin(
         ProjectMedia,
         and(
@@ -106,6 +109,8 @@ export async function fetchProjects(
         Projects.targetVolunteers,
         Chapters.name,
         Chapters.id,
+        Committees.id,
+        Committees.name,
       ),
     dbClient.db
       .select({ total: count() })
@@ -133,6 +138,10 @@ export async function fetchProjects(
       : undefined,
     enrollmentCount: Number(project.enrollmentCount ?? 0),
     chapterName: project.chapterName || undefined,
+    committee:
+      project.committeeId && project.committeeName
+        ? { id: project.committeeId, name: project.committeeName }
+        : undefined,
     budget: project.budget != null ? Number(project.budget) : undefined,
     targetVolunteers: project.targetVolunteers ?? undefined,
   }));
@@ -228,9 +237,12 @@ export async function fetchProjectById(
       targetVolunteers: Projects.targetVolunteers,
       chapterId: Chapters.id,
       chapterName: Chapters.name,
+      committeeId: Committees.id,
+      committeeName: Committees.name,
     })
     .from(Projects)
     .leftJoin(Chapters, eq(Projects.chapterId, Chapters.id))
+    .leftJoin(Committees, eq(Projects.committeeId, Committees.id))
     .where(eq(Projects.id, projectId));
 
   if (!ypfProject) {
@@ -306,6 +318,10 @@ export async function fetchProjectById(
     enrollmentCount: Number(enrollmentCountRow[0]?.n ?? 0),
     budget: ypfProject.budget != null ? Number(ypfProject.budget) : undefined,
     targetVolunteers: ypfProject.targetVolunteers ?? undefined,
+    committee:
+      ypfProject.committeeId && ypfProject.committeeName
+        ? { id: ypfProject.committeeId, name: ypfProject.committeeName }
+        : undefined,
     chapter:
       ypfProject.chapterId && ypfProject.chapterName
         ? {
@@ -466,6 +482,7 @@ export async function fetchProjectEvents(
         scheduledStart: schema.Events.scheduledStart,
         scheduledEnd: schema.Events.scheduledEnd,
         location: schema.Events.location,
+        meetingLink: schema.Events.meetingLink,
         type: schema.Events.type,
         status: schema.Events.status,
         featuredMediumExternalId: schema.Media.externalId,
@@ -500,6 +517,7 @@ export async function fetchProjectEvents(
     scheduledStart: event.scheduledStart,
     scheduledEnd: event.scheduledEnd,
     location: event.location || undefined,
+    isVirtual: Boolean(event.meetingLink),
     type: event.type,
     status: event.status,
     attendeeCount: Number(event.attendeeCount ?? 0),

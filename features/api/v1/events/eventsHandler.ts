@@ -8,7 +8,7 @@ import {
   UpdateEventSchema,
   UpdateEventMediumSchema,
 } from "./schemas";
-import { Events, EventAttendees } from "@/db/schema/activities";
+import { Events } from "@/db/schema/activities";
 import { eq } from "drizzle-orm";
 import z from "zod";
 import dbClient from "@/configs/db";
@@ -94,6 +94,17 @@ export async function getEventMedia(
       pageSize,
       total,
     },
+  };
+}
+
+export async function getEventMeetingLink(
+  eventId: string,
+): Promise<ApiResponse<{ meetingLink: string | null }>> {
+  const meetingLink = await eventsService.getEventMeetingLink(eventId);
+  return {
+    success: true,
+    message: "Meeting link fetched successfully",
+    data: { meetingLink },
   };
 }
 

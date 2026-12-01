@@ -15,6 +15,8 @@ export type YPFProject = {
   featuredMediumUrl?: string;
   enrollmentCount: number;
   chapterName?: string;
+  /** The committee that owns and runs the project. */
+  committee?: { id: string; name: string };
   budget?: number;
   targetVolunteers?: number;
 };
@@ -40,6 +42,7 @@ export type YPFProjectDetail = {
   enrollmentCount: number;
   budget?: number;
   targetVolunteers?: number;
+  committee?: { id: string; name: string };
   chapter?: {
     id: string;
     name: string;

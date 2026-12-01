@@ -154,3 +154,22 @@ export async function getMemberStats(): Promise<
   const data = await membersService.getMemberStats();
   return { success: true, data };
 }
+
+export async function changeMemberStatus(input: {
+  constituentId: string;
+  status: membersService.MemberStatus;
+  reason?: string;
+  changedBy: string;
+}): Promise<ApiResponse<{ status: membersService.MemberStatus; changed: boolean }>> {
+  const result = await membersService.changeMemberStatus(input);
+  return {
+    success: true,
+    message: result.changed ? "Member status updated" : "Member already has that status",
+    data: { status: result.status, changed: result.changed },
+  };
+}
+
+export async function getMemberStatusHistory(constituentId: string) {
+  const data = await membersService.getMemberStatusHistory(constituentId);
+  return { success: true, message: "Status history fetched", data };
+}

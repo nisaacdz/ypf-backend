@@ -190,6 +190,13 @@
       "when": 1794185542442,
       "tag": "0026_donation_purpose",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796158201701,
+      "tag": "0027_stop_data_loss",
+      "breakpoints": true
     }
   ]
 }

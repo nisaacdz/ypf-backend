@@ -9,6 +9,8 @@ export type YPFEvent = {
   scheduledEnd: Date;
   location?: string;
   objective?: string;
+  /** True when the event has an online meeting link (link is members-only). */
+  isVirtual: boolean;
   status: EventStatus;
   type: EventType;
   projectTitle?: string;
@@ -28,6 +30,8 @@ export type YPFEventDetail = {
   scheduledEnd: Date;
   location?: string;
   objective?: string;
+  /** True when the event has an online meeting link (link is members-only). */
+  isVirtual: boolean;
   status: EventStatus;
   type: EventType;
   project?: {
