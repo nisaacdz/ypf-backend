@@ -40,6 +40,7 @@ import {
   generateSignedDocumentPreviewUrl,
   storeDocumentFile,
 } from "@/shared/utils/files";
+import { loadWorkspaceRecordsAsNotes } from "./workspaceRecordsService";
 
 export type WorkspaceSubmissionKind = "PLAN" | "REPORT";
 export type WorkspaceNoteEntityType = "program" | "event" | "workspace";
@@ -698,6 +699,7 @@ export async function getWorkspaceAttachments({
       id: schema.WorkspaceAttachments.id,
       committeeId: schema.WorkspaceAttachments.committeeId,
       noteId: schema.WorkspaceAttachments.noteId,
+      recordId: schema.WorkspaceAttachments.recordId,
       documentId: schema.WorkspaceAttachments.documentId,
       label: schema.WorkspaceAttachments.label,
       originalFileName: schema.WorkspaceAttachments.originalFileName,
@@ -721,7 +723,10 @@ export async function getWorkspaceAttachments({
     .where(
       and(
         eq(schema.WorkspaceAttachments.committeeId, committeeId),
-        eq(schema.WorkspaceAttachments.noteId, noteId),
+        or(
+          eq(schema.WorkspaceAttachments.noteId, noteId),
+          eq(schema.WorkspaceAttachments.recordId, noteId),
+        ),
         isNull(schema.WorkspaceAttachments.deletedAt),
       ),
     )
@@ -731,7 +736,7 @@ export async function getWorkspaceAttachments({
     rows.map(async (row) => ({
       id: row.id,
       committeeId: row.committeeId,
-      noteId: row.noteId,
+      noteId: (row.noteId ?? row.recordId)!,
       documentId: row.documentId,
       label: row.label ?? undefined,
       originalFileName: row.originalFileName,
@@ -768,7 +773,7 @@ export async function createWorkspaceAttachment({
     throw new ApiError("You don't have permission to access this workspace", 403);
   }
 
-  await requireLiveWorkspaceNote(committeeId, noteId);
+  const parent = await requireLiveWorkspaceNote(committeeId, noteId);
 
   const documentMeta = await storeDocumentFile(file);
   let persisted = false;
@@ -791,7 +796,8 @@ export async function createWorkspaceAttachment({
         .insert(schema.WorkspaceAttachments)
         .values({
           committeeId,
-          noteId,
+          noteId: parent.kind === "note" ? noteId : null,
+          recordId: parent.kind === "record" ? noteId : null,
           documentId: document.id,
           label: label?.trim() || null,
           originalFileName: file.originalname,
@@ -1216,7 +1222,24 @@ async function requireWorkspaceManageAccess(
   return committee;
 }
 
-async function requireLiveWorkspaceNote(committeeId: string, noteId: string) {
+/**
+ * The thing an attachment hangs off: a typed workspace record, or (older
+ * workspaces) a note. The API still calls the id `noteId`.
+ */
+async function requireLiveWorkspaceNote(
+  committeeId: string,
+  noteId: string,
+): Promise<{ kind: "record" | "note" }> {
+  const record = await dbClient.db.query.WorkspaceRecords.findFirst({
+    where: eq(schema.WorkspaceRecords.id, noteId),
+  });
+  if (record) {
+    if (record.deletedAt || record.committeeId !== committeeId) {
+      throw new ApiError("Workspace record not found", 404);
+    }
+    return { kind: "record" };
+  }
+
   const note = await dbClient.db.query.WorkspaceNotes.findFirst({
     where: eq(schema.WorkspaceNotes.id, noteId),
   });
@@ -1225,7 +1248,7 @@ async function requireLiveWorkspaceNote(committeeId: string, noteId: string) {
     throw new ApiError("Workspace record not found", 404);
   }
 
-  return note;
+  return { kind: "note" };
 }
 
 async function getMonthlySubmissions(committeeId: string, month: Date) {
@@ -1537,35 +1560,10 @@ async function getWelfareReportData(
   monthStart: Date,
   nextMonthStart: Date,
 ) {
-  const rows = await dbClient.db
-    .select({
-      id: schema.WorkspaceNotes.id,
-      body: schema.WorkspaceNotes.body,
-      createdAt: schema.WorkspaceNotes.createdAt,
-      authorFirstName: schema.Constituents.firstName,
-      authorLastName: schema.Constituents.lastName,
-    })
-    .from(schema.WorkspaceNotes)
-    .innerJoin(
-      schema.Constituents,
-      eq(schema.WorkspaceNotes.authorId, schema.Constituents.id),
-    )
-    .where(
-      and(
-        eq(schema.WorkspaceNotes.committeeId, committeeId),
-        eq(schema.WorkspaceNotes.entityType, "workspace"),
-        isNull(schema.WorkspaceNotes.deletedAt),
-      ),
-    )
-    .orderBy(desc(schema.WorkspaceNotes.createdAt));
+  const rows = await loadWorkspaceRecordsAsNotes(committeeId, "welfare");
 
   const records = rows
-    .map((row) =>
-      parseWelfareRecord({
-        ...row,
-        authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-      }),
-    )
+    .map(parseWelfareRecord)
     .filter((record): record is WelfareWorkspaceRecord => Boolean(record));
   const monthRecords = records.filter(
     (record) => record.createdAt >= monthStart && record.createdAt < nextMonthStart,
@@ -2424,35 +2422,10 @@ async function getSponsorshipReportData(
   monthStart: Date,
   nextMonthStart: Date,
 ) {
-  const rows = await dbClient.db
-    .select({
-      id: schema.WorkspaceNotes.id,
-      body: schema.WorkspaceNotes.body,
-      createdAt: schema.WorkspaceNotes.createdAt,
-      authorFirstName: schema.Constituents.firstName,
-      authorLastName: schema.Constituents.lastName,
-    })
-    .from(schema.WorkspaceNotes)
-    .innerJoin(
-      schema.Constituents,
-      eq(schema.WorkspaceNotes.authorId, schema.Constituents.id),
-    )
-    .where(
-      and(
-        eq(schema.WorkspaceNotes.committeeId, committeeId),
-        eq(schema.WorkspaceNotes.entityType, "workspace"),
-        isNull(schema.WorkspaceNotes.deletedAt),
-      ),
-    )
-    .orderBy(desc(schema.WorkspaceNotes.createdAt));
+  const rows = await loadWorkspaceRecordsAsNotes(committeeId, "sponsorship");
 
   const records = rows
-    .map((row) =>
-      parseSponsorshipRecord({
-        ...row,
-        authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-      }),
-    )
+    .map(parseSponsorshipRecord)
     .filter((record): record is SponsorshipWorkspaceRecord => Boolean(record));
   const monthRecords = records.filter(
     (record) => record.createdAt >= monthStart && record.createdAt < nextMonthStart,
@@ -2679,35 +2652,10 @@ async function getLegalReportData(
   monthStart: Date,
   nextMonthStart: Date,
 ) {
-  const rows = await dbClient.db
-    .select({
-      id: schema.WorkspaceNotes.id,
-      body: schema.WorkspaceNotes.body,
-      createdAt: schema.WorkspaceNotes.createdAt,
-      authorFirstName: schema.Constituents.firstName,
-      authorLastName: schema.Constituents.lastName,
-    })
-    .from(schema.WorkspaceNotes)
-    .innerJoin(
-      schema.Constituents,
-      eq(schema.WorkspaceNotes.authorId, schema.Constituents.id),
-    )
-    .where(
-      and(
-        eq(schema.WorkspaceNotes.committeeId, committeeId),
-        eq(schema.WorkspaceNotes.entityType, "workspace"),
-        isNull(schema.WorkspaceNotes.deletedAt),
-      ),
-    )
-    .orderBy(desc(schema.WorkspaceNotes.createdAt));
+  const rows = await loadWorkspaceRecordsAsNotes(committeeId, "legal");
 
   const records = rows
-    .map((row) =>
-      parseLegalRecord({
-        ...row,
-        authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-      }),
-    )
+    .map(parseLegalRecord)
     .filter((record): record is LegalWorkspaceRecord => Boolean(record));
   const monthRecords = records.filter(
     (record) => record.createdAt >= monthStart && record.createdAt < nextMonthStart,
@@ -2987,35 +2935,10 @@ async function getRecordsManagementReportData(
   monthStart: Date,
   nextMonthStart: Date,
 ) {
-  const rows = await dbClient.db
-    .select({
-      id: schema.WorkspaceNotes.id,
-      body: schema.WorkspaceNotes.body,
-      createdAt: schema.WorkspaceNotes.createdAt,
-      authorFirstName: schema.Constituents.firstName,
-      authorLastName: schema.Constituents.lastName,
-    })
-    .from(schema.WorkspaceNotes)
-    .innerJoin(
-      schema.Constituents,
-      eq(schema.WorkspaceNotes.authorId, schema.Constituents.id),
-    )
-    .where(
-      and(
-        eq(schema.WorkspaceNotes.committeeId, committeeId),
-        eq(schema.WorkspaceNotes.entityType, "workspace"),
-        isNull(schema.WorkspaceNotes.deletedAt),
-      ),
-    )
-    .orderBy(desc(schema.WorkspaceNotes.createdAt));
+  const rows = await loadWorkspaceRecordsAsNotes(committeeId, "records");
 
   const records = rows
-    .map((row) =>
-      parseRecordsManagementRecord({
-        ...row,
-        authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-      }),
-    )
+    .map(parseRecordsManagementRecord)
     .filter((record): record is RecordsManagementWorkspaceRecord => Boolean(record));
   const monthRecords = records.filter(
     (record) => record.createdAt >= monthStart && record.createdAt < nextMonthStart,
@@ -3296,35 +3219,10 @@ async function getGovernanceReportData(
   monthStart: Date,
   nextMonthStart: Date,
 ) {
-  const rows = await dbClient.db
-    .select({
-      id: schema.WorkspaceNotes.id,
-      body: schema.WorkspaceNotes.body,
-      createdAt: schema.WorkspaceNotes.createdAt,
-      authorFirstName: schema.Constituents.firstName,
-      authorLastName: schema.Constituents.lastName,
-    })
-    .from(schema.WorkspaceNotes)
-    .innerJoin(
-      schema.Constituents,
-      eq(schema.WorkspaceNotes.authorId, schema.Constituents.id),
-    )
-    .where(
-      and(
-        eq(schema.WorkspaceNotes.committeeId, committeeId),
-        eq(schema.WorkspaceNotes.entityType, "workspace"),
-        isNull(schema.WorkspaceNotes.deletedAt),
-      ),
-    )
-    .orderBy(desc(schema.WorkspaceNotes.createdAt));
+  const rows = await loadWorkspaceRecordsAsNotes(committeeId, "governance");
 
   const records = rows
-    .map((row) =>
-      parseGovernanceRecord({
-        ...row,
-        authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-      }),
-    )
+    .map(parseGovernanceRecord)
     .filter((record): record is GovernanceWorkspaceRecord =>
       Boolean(record && (!record.governanceAlias || record.governanceAlias === alias)),
     );
@@ -3914,35 +3812,10 @@ async function getInstitutionalReportData(
     .from(schema.ChapterMemberships)
     .where(isNull(schema.ChapterMemberships.endedAt));
 
-  const rows = await dbClient.db
-    .select({
-      id: schema.WorkspaceNotes.id,
-      body: schema.WorkspaceNotes.body,
-      createdAt: schema.WorkspaceNotes.createdAt,
-      authorFirstName: schema.Constituents.firstName,
-      authorLastName: schema.Constituents.lastName,
-    })
-    .from(schema.WorkspaceNotes)
-    .innerJoin(
-      schema.Constituents,
-      eq(schema.WorkspaceNotes.authorId, schema.Constituents.id),
-    )
-    .where(
-      and(
-        eq(schema.WorkspaceNotes.committeeId, committeeId),
-        eq(schema.WorkspaceNotes.entityType, "workspace"),
-        isNull(schema.WorkspaceNotes.deletedAt),
-      ),
-    )
-    .orderBy(desc(schema.WorkspaceNotes.createdAt));
+  const rows = await loadWorkspaceRecordsAsNotes(committeeId, "institutional");
 
   const records = rows
-    .map((row) =>
-      parseInstitutionalRecord({
-        ...row,
-        authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-      }),
-    )
+    .map(parseInstitutionalRecord)
     .filter((record): record is InstitutionalWorkspaceRecord => Boolean(record));
   const monthRecords = records.filter(
     (record) => record.createdAt >= monthStart && record.createdAt < nextMonthStart,

@@ -1,6 +1,11 @@
 import z from "zod";
 import { DONATION_PURPOSES } from "@/shared/utils/donationPurposes";
 import { AllowedDocumentsMimeTypes } from "@/shared/middlewares/multipart";
+import {
+  WORKSPACE_RECORD_AREAS,
+  WORKSPACE_RECORD_KINDS,
+  workspaceRecordFieldIssues,
+} from "@/shared/utils/workspaceRecordFields";
 
 export const WorkspaceAliasParamsSchema = z.object({
   alias: z.string().min(1),
@@ -48,6 +53,49 @@ export const CreateWorkspaceNoteSchema = z.object({
 export const UpdateWorkspaceNoteSchema = z.object({
   body: z.string().min(1, "Note body is required"),
 });
+
+export const WorkspaceRecordsQuerySchema = z.object({
+  committeeId: z.uuid("Invalid committee ID"),
+  workspace: z.enum(WORKSPACE_RECORD_KINDS).optional(),
+  area: z.string().max(60).optional(),
+});
+
+const WorkspaceRecordBodySchema = z.object({
+  workspace: z.enum(WORKSPACE_RECORD_KINDS),
+  area: z.string().min(1, "Area is required").max(60),
+  category: z.string().trim().min(1, "Category is required").max(120),
+  title: z.string().trim().min(1, "Title is required").max(240),
+  status: z.string().trim().min(1).max(60).default("OPEN"),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM"),
+  owner: z.string().trim().max(160).optional(),
+  details: z.string().trim().min(1, "Details are required").max(20000),
+  outcome: z.string().trim().max(20000).optional(),
+  fields: z.record(z.string(), z.unknown()).default({}),
+});
+
+type WorkspaceRecordBody = z.infer<typeof WorkspaceRecordBodySchema>;
+
+/** Area must belong to the workspace; extra fields must be that workspace's. */
+function checkWorkspaceRecord(value: WorkspaceRecordBody, ctx: z.RefinementCtx) {
+  if (!WORKSPACE_RECORD_AREAS[value.workspace].includes(value.area)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["area"],
+      message: `"${value.area}" is not a ${value.workspace} area`,
+    });
+  }
+  for (const [key, message] of workspaceRecordFieldIssues(value.workspace, value.fields)) {
+    ctx.addIssue({ code: "custom", path: ["fields", key], message });
+  }
+}
+
+export const CreateWorkspaceRecordSchema = WorkspaceRecordBodySchema.extend({
+  committeeId: z.uuid("Invalid committee ID"),
+}).superRefine(checkWorkspaceRecord);
+
+/** Updates send the whole record (as the UMS forms do). */
+export const UpdateWorkspaceRecordSchema =
+  WorkspaceRecordBodySchema.superRefine(checkWorkspaceRecord);
 
 export const WorkspaceAttachmentsQuerySchema = z.object({
   committeeId: z.uuid("Invalid committee ID"),

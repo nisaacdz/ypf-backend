@@ -20,15 +20,18 @@ import {
   CreateFinanceExpenditureSchema,
   CreateWorkspaceAttachmentSchema,
   CreateWorkspaceNoteSchema,
+  CreateWorkspaceRecordSchema,
   FinanceLedgerQuerySchema,
   FinanceDonationsQuerySchema,
   ReviewFinanceBudgetSchema,
   SubmitWorkspaceDocumentSchema,
   UpdateWorkspaceNoteSchema,
+  UpdateWorkspaceRecordSchema,
   UploadWorkspaceAttachmentFileSchema,
   WorkspaceAliasParamsSchema,
   WorkspaceAttachmentsQuerySchema,
   WorkspaceNotesQuerySchema,
+  WorkspaceRecordsQuerySchema,
   WorkspaceReportQuerySchema,
   WorkspaceReportsQuerySchema,
 } from "./schemas";
@@ -119,6 +122,82 @@ workspacesRouter.delete(
     try {
       const response = await workspacesHandler.deleteWorkspaceNote({
         noteId: req.Params.id,
+        user: req.User!,
+      });
+      res.status(200).json(response);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// Typed committee workspace records (governance, legal, welfare,
+// sponsorship, institutional, records). Same access rules as notes.
+workspacesRouter.get(
+  "/records",
+  authenticate,
+  validateQuery(WorkspaceRecordsQuerySchema),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const response = await workspacesHandler.getWorkspaceRecords({
+        committeeId: req.Query.committeeId,
+        workspace: req.Query.workspace,
+        area: req.Query.area,
+        user: req.User!,
+      });
+      res.status(200).json(response);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+workspacesRouter.post(
+  "/records",
+  authenticate,
+  validateBody(CreateWorkspaceRecordSchema),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { committeeId, ...record } = req.Body;
+      const response = await workspacesHandler.createWorkspaceRecord({
+        committeeId,
+        record,
+        user: req.User!,
+      });
+      res.status(201).json(response);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+workspacesRouter.patch(
+  "/records/:id",
+  authenticate,
+  validateParams(z.object({ id: z.uuid("Invalid record ID") }), 404),
+  validateBody(UpdateWorkspaceRecordSchema),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const response = await workspacesHandler.updateWorkspaceRecord({
+        recordId: req.Params.id,
+        record: req.Body,
+        user: req.User!,
+      });
+      res.status(200).json(response);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+workspacesRouter.delete(
+  "/records/:id",
+  authenticate,
+  validateParams(z.object({ id: z.uuid("Invalid record ID") }), 404),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const response = await workspacesHandler.deleteWorkspaceRecord({
+        recordId: req.Params.id,
         user: req.User!,
       });
       res.status(200).json(response);

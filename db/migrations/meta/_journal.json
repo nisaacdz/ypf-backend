@@ -197,6 +197,13 @@
       "when": 1796158201701,
       "tag": "0027_stop_data_loss",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796159269727,
+      "tag": "0028_workspace_records",
+      "breakpoints": true
     }
   ]
 }
