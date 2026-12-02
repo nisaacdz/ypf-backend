@@ -11,6 +11,8 @@ import type { AuthenticatedUser } from "@/shared/types";
 import {
   canAccessTechnical,
   canManageCommunications,
+  canManageFinance,
+  canManageHr,
   canManageInstitutional,
   canManageProgramsRecords,
   canManageTechnical,
@@ -58,6 +60,15 @@ export const UMS_ACCESS = {
 
   // posts (website publications): admin, president, or the Media chair
   "ums.publications.manage": anyOf(isAdmin, Visitors.hasRole(MEMBER.PRESIDENT), canManageCommunications),
+
+  // dues policy, recording payments, debtors → canManageFinance
+  "ums.dues.manage": canManageFinance,
+
+  // membership / volunteer applications: approve or decline → canManageHr
+  "ums.registrations.manage": canManageHr,
+
+  // gallery uploads and edits (media routes: canManageGallery)
+  "ums.gallery.manage": anyOf(isAdmin, Visitors.hasRole(MEMBER.PRESIDENT), canManageProgramsRecords),
 
   // all-committee reports (/workspaces/reports → ADMIN.SUPER) and the
   // members/applications data beside them (ADMIN)
