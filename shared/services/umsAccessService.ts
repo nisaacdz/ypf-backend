@@ -26,6 +26,9 @@ import {
  * Keep each rule in step with the routes named beside it. When the platform
  * policy engine lands, these become `ums.*` permissions there and this file
  * only changes its internals; the keys stay the same.
+ *
+ * The UMS generates lib/generated/backend-contract.ts from this file. After
+ * changing it, run `npm run sync:contract -- <path to ypf-backend>` in the UMS.
  */
 const isAdmin = Visitors.hasProfile("ADMIN");
 const isSignedIn = Visitors.hasProfile("MEMBER", "ADMIN");

@@ -4,6 +4,9 @@
  * outcome (real columns); the keys below are the extra fields each workspace
  * stores in `workspace_records.fields`. Keep in step with the UMS hooks in
  * lib/use-<workspace>-workspace.ts.
+ *
+ * The UMS generates lib/generated/backend-contract.ts from this file. After
+ * changing it, run `npm run sync:contract -- <path to ypf-backend>` in the UMS.
  */
 export const WORKSPACE_RECORD_KINDS = [
   "governance",

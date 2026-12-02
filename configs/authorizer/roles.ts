@@ -19,7 +19,8 @@ export const MEMBER = {
   LEADER: Role.matches(/^MEMBER\..+$/),
   PRESIDENT: Role.new("MEMBER.president"),
   TREASURER: Role.new("MEMBER.treasurer"),
-  CHAPTERLEAD: Role.matches(/^MEMBER\.lead\..+$/),
+  // Role strings are MEMBER.<titleAlias>.<id>; the chapter lead title is "chapterlead".
+  CHAPTERLEAD: Role.matches(/^MEMBER\.chapterlead\..+$/),
   CHAPTERHEAD: Role.matches(/^MEMBER\.chapterhead\..+$/),
   COMMITTEECHAIR: Role.matches(/^MEMBER\.committeechair\..+$/),
   COMMITTEEMEMBER: Role.matches(/^MEMBER\.committeemember\..+$/),
