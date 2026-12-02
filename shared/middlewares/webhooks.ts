@@ -6,12 +6,10 @@ import logger from "@/configs/logger";
 /**
  * Verifies the HMAC-SHA512 signature on incoming Paystack webhooks.
  *
- * Caveat: we currently HMAC `JSON.stringify(req.body)`. Paystack actually
- * computes the HMAC over the raw request body bytes. JSON.stringify happens
- * to round-trip the payload byte-for-byte in practice with Paystack's
- * payloads, but if it ever diverges, every webhook would 400. A more robust
- * version would mount express.raw() only on this route; tracked as a
- * follow-up.
+ * Paystack computes the HMAC over the raw request body bytes, which the
+ * JSON parser keeps for webhook routes (`req.rawBody`, see configs/server.ts).
+ * Re-serialising the parsed body is only a fallback for callers that
+ * bypass that parser.
  *
  * Comparison uses crypto.timingSafeEqual to avoid leaking the signature one
  * byte at a time via timing differences.
@@ -28,7 +26,7 @@ export function verifyPaystackSignature(
 
   const expected = crypto
     .createHmac("sha512", variables.services.paystack.secretKey)
-    .update(JSON.stringify(req.body))
+    .update(req.rawBody ?? Buffer.from(JSON.stringify(req.body)))
     .digest("hex");
 
   // Constant-time compare. Both strings are hex digests of identical length,

@@ -15,6 +15,35 @@ import {
 } from "./schemas";
 import { AuthData } from "./dtos";
 import { z } from "zod";
+import {
+  createSession,
+  getMfaStatus,
+  revokeAllSessions,
+  type RequestContext,
+} from "@/modules/core/public";
+import dbClient from "@/configs/db";
+
+/** Creates a server-side session and returns the signed access token for it. */
+async function issueSessionToken(
+  authenticatedUser: AuthenticatedUser,
+  request?: RequestContext,
+): Promise<string> {
+  const session = await createSession({
+    constituentId: authenticatedUser.constituentId,
+    userId: authenticatedUser.id,
+    request,
+  });
+  return encodeData({ ...authenticatedUser, sid: session.id }, { expiresIn: "3d" });
+}
+
+async function securityState(constituentId: string): Promise<AuthData["security"]> {
+  try {
+    const status = await getMfaStatus(constituentId);
+    return { mfaEnrolled: status.enrolled, aal: 1 };
+  } catch {
+    return { mfaEnrolled: false, aal: 1 };
+  }
+}
 
 /**
  * Authenticates a user with username and password.
@@ -24,13 +53,16 @@ import { z } from "zod";
  * @returns Authentication response with tokens
  * @throws ApiError if credentials are invalid
  */
-export async function loginWithUsernameAndPassword({
-  username,
-  password,
-}: {
-  username: string;
-  password: string;
-}): Promise<{
+export async function loginWithUsernameAndPassword(
+  {
+    username,
+    password,
+  }: {
+    username: string;
+    password: string;
+  },
+  request?: RequestContext,
+): Promise<{
   response: ApiResponse<AuthData>;
   accessToken: string;
 }> {
@@ -53,9 +85,10 @@ export async function loginWithUsernameAndPassword({
   const authData: AuthData = {
     ...constituentDetail,
     auth: authenticatedUser,
+    security: await securityState(authenticatedUser.constituentId),
   };
 
-  const accessToken = encodeData(authenticatedUser, { expiresIn: "3d" });
+  const accessToken = await issueSessionToken(authenticatedUser, request);
 
   return {
     response: {
@@ -141,17 +174,27 @@ export async function checkOnboardStatus(
  * @returns Authentication response with tokens and user data
  * @throws ApiError if OTP is invalid, expired, or used
  */
-export async function resetPassword({
-  email,
-  otp,
-  password,
-}: z.infer<typeof ResetPasswordSchema>): Promise<{
+export async function resetPassword(
+  { email, otp, password }: z.infer<typeof ResetPasswordSchema>,
+  request?: RequestContext,
+): Promise<{
   response: ApiResponse<AuthData>;
   accessToken: string;
 }> {
   await authService.resetPassword(email, otp, password);
 
   const authenticatedUser = await authService.loginWithUsername(email);
+
+  // A password reset signs the person out everywhere else.
+  await dbClient.db.transaction((tx) =>
+    revokeAllSessions(
+      tx,
+      authenticatedUser.constituentId,
+      "password reset",
+      { type: "USER", constituentId: authenticatedUser.constituentId, email },
+      { request },
+    ),
+  );
 
   const constituentDetail = await constituentsService.getDetailedConstituent(
     authenticatedUser.constituentId,
@@ -162,9 +205,10 @@ export async function resetPassword({
   const authData: AuthData = {
     ...constituentDetail,
     auth: authenticatedUser,
+    security: await securityState(authenticatedUser.constituentId),
   };
 
-  const accessToken = encodeData(authenticatedUser, { expiresIn: "3d" });
+  const accessToken = await issueSessionToken(authenticatedUser, request);
 
   return {
     response: {

@@ -76,7 +76,15 @@ app.use(
 //   filter(req, next);
 // });
 app.use(morgan("dev"));
-app.use(express.json());
+app.use(
+  express.json({
+    // Webhook signatures are computed over the exact bytes sent, so keep them
+    // (only for webhook routes) for the signature check.
+    verify: (req, _res, buf) => {
+      if (req.url?.startsWith("/api/v1/webhooks/")) req.rawBody = Buffer.from(buf);
+    },
+  }),
+);
 app.use(cookieParser());
 app.use(express.urlencoded({ extended: true }));
 

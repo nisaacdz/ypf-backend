@@ -48,3 +48,7 @@ setIfUnset("SMTP_PASS", "test-password");
 setIfUnset("EMAILER", "noreply@ypfafrica.test");
 setIfUnset("LOGO_URL", "https://ypfafrica.test/logo.png");
 setIfUnset("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173");
+// Platform-core field encryption test keys (32 zero-ish bytes; test only).
+setIfUnset("CORE_KEK_KEYS", "k1:" + Buffer.alloc(32, 1).toString("base64"));
+setIfUnset("CORE_KEK_ACTIVE", "k1");
+setIfUnset("CORE_BLIND_INDEX_KEY", Buffer.alloc(32, 2).toString("base64"));

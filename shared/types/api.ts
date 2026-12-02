@@ -1,9 +1,12 @@
 export class ApiError extends Error {
   public statusCode: number;
+  /** Optional machine-readable code for clients, e.g. "MFA_REQUIRED". */
+  public code?: string;
 
-  constructor(message: string, status: number = 500) {
+  constructor(message: string, status: number = 500, code?: string) {
     super(message);
     this.statusCode = status;
+    this.code = code;
     this.name = "ApiError";
   }
 }

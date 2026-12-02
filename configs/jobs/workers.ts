@@ -7,6 +7,8 @@ import { reportWorker } from "@/shared/jobs/workers/reportWorker";
 import { birthdayWorker } from "@/shared/jobs/workers/birthdayWorker";
 import { backupWorker } from "@/shared/jobs/workers/backupWorker";
 import logger from "@/configs/logger";
+import { registerCoreJobs } from "@/modules/core/public";
+import { registerFinanceJobs } from "@/modules/finance/public";
 import variables from "@/configs/env";
 
 export async function startWorkers() {
@@ -145,6 +147,12 @@ export async function startWorkers() {
     {},
     { tz: "Africa/Accra" },
   );
+
+  // ========== Platform core (outbox, audit verification, idempotency) ==========
+  await registerCoreJobs(boss);
+
+  // ========== Finance (revenue → ledger sync) ==========
+  await registerFinanceJobs(boss);
 
   logger.info("All job workers started and scheduled");
 }

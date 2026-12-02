@@ -10,5 +10,7 @@ declare module "http" {
     File: any;
     Files: any;
     CacheKey: string;
+    /** Exact request bytes, kept for webhook signature checks only. */
+    rawBody?: Buffer;
   }
 }

@@ -21,6 +21,27 @@ const envSchema = z
       .string()
       .min(32, "JWT_SECRET must be at least 32 characters long"),
 
+    // Platform-core field encryption (modules/core/crypto). Optional so
+    // existing deployments keep booting; any code path that encrypts or
+    // decrypts throws a clear error until these are set. Generate keys with:
+    //   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+    // CORE_KEK_KEYS: "k1:<base64>,k2:<base64>" (keep old keys for decryption
+    // after rotation); CORE_KEK_ACTIVE: id used for new values.
+    CORE_KEK_KEYS: z.string().optional(),
+    CORE_KEK_ACTIVE: z.string().optional(),
+    CORE_BLIND_INDEX_KEY: z.string().optional(),
+
+    // Platform-core AI gateway (modules/core/ai). Optional: without a key,
+    // AI features report "unavailable" and the rest of the app is unaffected.
+    ANTHROPIC_API_KEY: z.string().optional(),
+    AI_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
+    AI_DEFAULT_MODEL: z.string().default("claude-opus-5-5"),
+    // Per-person daily cap on input + output tokens across all AI features.
+    AI_USER_DAILY_TOKEN_CAP: z.coerce.number().int().positive().default(300000),
+
     DASHBOARD_URL: z.string().optional(),
     WEBSITE_URL: z.string().optional(),
     ALLOWED_ORIGINS: z
@@ -111,6 +132,11 @@ const envSchema = z
     security: {
       jwtSecret: env.JWT_SECRET,
       allowedOrigins: env.ALLOWED_ORIGINS,
+      encryption: {
+        kekKeys: env.CORE_KEK_KEYS,
+        kekActive: env.CORE_KEK_ACTIVE,
+        blindIndexKey: env.CORE_BLIND_INDEX_KEY,
+      },
     },
     database: {
       url: env.DATABASE_URL,
@@ -142,6 +168,12 @@ const envSchema = z
       paystack: {
         secretKey: env.PAYSTACK_SECRET,
         subaccountCode: env.PAYSTACK_SUBACCOUNT_CODE,
+      },
+      ai: {
+        enabled: env.AI_ENABLED,
+        anthropicApiKey: env.ANTHROPIC_API_KEY,
+        defaultModel: env.AI_DEFAULT_MODEL,
+        userDailyTokenCap: env.AI_USER_DAILY_TOKEN_CAP,
       },
       arkesel: {
         apiKey: env.ARKESEL_API_KEY,

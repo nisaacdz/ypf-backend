@@ -58,6 +58,7 @@ export const errorHandler = (
       success: false,
       data: undefined,
       message: err.message,
+      ...(err.code ? { code: err.code } : {}),
     });
   }
 

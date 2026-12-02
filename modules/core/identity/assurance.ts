@@ -1,0 +1,42 @@
+/**
+ * Authentication assurance (AAL), computed from a session. Pure, no I/O.
+ *
+ * AAL1: password (or OTP) only.
+ * AAL2: plus MFA verified in this session, while the session stays active.
+ *       It drops back to AAL1 after 30 minutes idle or 12 hours since the MFA
+ *       check (finance/HR session rules in the security doc).
+ */
+export type Aal = 1 | 2;
+
+export const AAL2_IDLE_TIMEOUT_MS = 30 * 60_000;
+export const AAL2_MAX_AGE_MS = 12 * 3600_000;
+export const DEFAULT_STEP_UP_SECONDS = 300;
+
+export interface SessionAuthState {
+  sessionId: string | null;
+  aal: Aal;
+  mfaVerifiedAt: Date | null;
+}
+
+export const ANONYMOUS_AUTH: SessionAuthState = { sessionId: null, aal: 1, mfaVerifiedAt: null };
+
+export function computeAal(
+  session: { mfaVerifiedAt: Date | null; lastSeenAt: Date },
+  now: Date = new Date(),
+): Aal {
+  if (!session.mfaVerifiedAt) return 1;
+  const t = now.getTime();
+  if (t - session.lastSeenAt.getTime() > AAL2_IDLE_TIMEOUT_MS) return 1;
+  if (t - session.mfaVerifiedAt.getTime() > AAL2_MAX_AGE_MS) return 1;
+  return 2;
+}
+
+/** True when MFA was verified within `seconds` (a fresh step-up). */
+export function hasFreshStepUp(
+  auth: SessionAuthState,
+  seconds = DEFAULT_STEP_UP_SECONDS,
+  now: Date = new Date(),
+): boolean {
+  if (auth.aal < 2 || !auth.mfaVerifiedAt) return false;
+  return now.getTime() - auth.mfaVerifiedAt.getTime() <= seconds * 1000;
+}
