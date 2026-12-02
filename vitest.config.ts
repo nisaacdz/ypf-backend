@@ -28,8 +28,12 @@ export default defineConfig({
         singleFork: true,
       },
     },
-    testTimeout: 30000,
-    hookTimeout: 60000,
+    // Integration tests run against a real Postgres. On CI that database is
+    // remote (~120 ms per query), and the longer finance flows (payment
+    // batches with retries and reversals) make hundreds of queries, so 30 s
+    // was too tight: it timed out a passing test on the prod deploy.
+    testTimeout: 120000,
+    hookTimeout: 120000,
   },
   resolve: {
     alias: {
