@@ -510,17 +510,50 @@ export async function listJournals(filters: {
   from?: string;
   to?: string;
   limit?: number;
+  /** Also return each entry's lines (with account code and name). */
+  includeLines?: boolean;
 }) {
   const conditions: SQL[] = [eq(JournalEntries.entityId, filters.entityId)];
   if (filters.status) conditions.push(eq(JournalEntries.status, filters.status));
   if (filters.journalType) conditions.push(eq(JournalEntries.journalType, filters.journalType));
   if (filters.from) conditions.push(gte(JournalEntries.postingDate, filters.from));
   if (filters.to) conditions.push(lte(JournalEntries.postingDate, filters.to));
-  return dbClient.db
+  const entries = await dbClient.db
     .select()
     .from(JournalEntries)
     .where(and(...conditions))
     .orderBy(desc(JournalEntries.postingDate), desc(JournalEntries.createdAt))
     .limit(Math.min(filters.limit ?? 100, 500));
+  if (entries.length === 0) return [];
+
+  // Totals for every entry (and lines when asked) in one query, not one per entry.
+  const rows = await dbClient.db
+    .select({ line: JournalLines, accountCode: Accounts.code, accountName: Accounts.name })
+    .from(JournalLines)
+    .innerJoin(Accounts, eq(JournalLines.accountId, Accounts.id))
+    .where(inArray(JournalLines.entryId, entries.map((e) => e.id)))
+    .orderBy(asc(JournalLines.entryId), asc(JournalLines.lineNo));
+  const byEntry = new Map<string, typeof rows>();
+  for (const r of rows) byEntry.set(r.line.entryId, [...(byEntry.get(r.line.entryId) ?? []), r]);
+
+  return entries.map((entry) => {
+    const lines = byEntry.get(entry.id) ?? [];
+    return {
+      ...entry,
+      totalDebit: sumLines(lines.map((l) => l.line), "debit"),
+      totalCredit: sumLines(lines.map((l) => l.line), "credit"),
+      ...(filters.includeLines
+        ? {
+            lines: lines.map((l) => ({
+              ...l.line,
+              debit: normalise(l.line.debit),
+              credit: normalise(l.line.credit),
+              accountCode: l.accountCode,
+              accountName: l.accountName,
+            })),
+          }
+        : {}),
+    };
+  });
 }
 

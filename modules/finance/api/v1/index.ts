@@ -297,9 +297,13 @@ financeRouter.get(
       from: DateStr.optional(),
       to: DateStr.optional(),
       limit: z.coerce.number().int().min(1).max(500).optional(),
+      include: z.enum(["lines"]).optional(),
     }),
   ),
-  wrap(async (req, res) => ok(res, await listJournals({ ...(req.Query as object), entityId: (await entityOf(req)).id }))),
+  wrap(async (req, res) => {
+    const { include, ...q } = req.Query as { include?: "lines" } & Record<string, unknown>;
+    ok(res, await listJournals({ ...q, entityId: (await entityOf(req)).id, includeLines: include === "lines" }));
+  }),
 );
 
 async function journalInEntity(req: Request) {
