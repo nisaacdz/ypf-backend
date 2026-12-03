@@ -7,3 +7,4 @@ export * from "./shop";
 export * from "./logs";
 export * from "../../modules/core/db/schema";
 export * from "../../modules/finance/db/schema";
+export * from "../../modules/hr/db/schema";

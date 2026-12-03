@@ -123,3 +123,70 @@ export async function runReadinessChecks(): Promise<{
     checks,
   };
 }
+
+// ─── Background-job heartbeats ─────────────────────────────────────────────
+
+export type JobHeartbeat = {
+  queue: string;
+  cron: string;
+  lastSucceededAt: string | null;
+  lastFailedAt: string | null;
+  /** Longest gap allowed between successes before the job counts as overdue. */
+  expectedEveryMinutes: number;
+  overdue: boolean;
+};
+
+/**
+ * How often a cron should succeed, roughly: "every n minutes" crons, hourly,
+ * monthly (a fixed day of the month) and everything else daily. Twice that
+ * gap (plus a little) is allowed before a job is called overdue.
+ */
+export function expectedEveryMinutes(cron: string): number {
+  const [minute = "*", hour = "*", dayOfMonth = "*"] = cron.trim().split(/\s+/);
+  const step = /^\*\/(\d+)$/.exec(minute);
+  if (step) return Number(step[1]);
+  if (minute === "*") return 1;
+  if (hour === "*") return 60;
+  if (dayOfMonth !== "*") return 31 * 24 * 60;
+  return 24 * 60;
+}
+
+export function isOverdue(lastSucceededAt: Date | null, scheduledSince: Date, everyMinutes: number, now = new Date()): boolean {
+  const allowanceMs = (everyMinutes * 2 + 10) * 60_000;
+  const since = lastSucceededAt ?? scheduledSince;
+  return now.getTime() - since.getTime() > allowanceMs;
+}
+
+/**
+ * Last success and failure of every scheduled job, from pg-boss's own tables
+ * (finished jobs move from pgboss.job to pgboss.archive, so both are read).
+ */
+export async function jobHeartbeats(now = new Date()): Promise<JobHeartbeat[]> {
+  const rows = (await dbClient.pool`
+    SELECT s.name, s.cron, s.created_on AS "scheduledSince",
+      (SELECT max(j.completed_on) FROM (
+         SELECT completed_on FROM pgboss.job WHERE name = s.name AND state = 'completed'
+         UNION ALL
+         SELECT completed_on FROM pgboss.archive WHERE name = s.name AND state = 'completed'
+       ) j) AS "lastSucceededAt",
+      (SELECT max(j.completed_on) FROM (
+         SELECT completed_on FROM pgboss.job WHERE name = s.name AND state = 'failed'
+         UNION ALL
+         SELECT completed_on FROM pgboss.archive WHERE name = s.name AND state = 'failed'
+       ) j) AS "lastFailedAt"
+    FROM pgboss.schedule s
+    ORDER BY s.name
+  `) as Array<{ name: string; cron: string; scheduledSince: Date; lastSucceededAt: Date | null; lastFailedAt: Date | null }>;
+
+  return rows.map((r) => {
+    const every = expectedEveryMinutes(r.cron);
+    return {
+      queue: r.name,
+      cron: r.cron,
+      lastSucceededAt: r.lastSucceededAt?.toISOString() ?? null,
+      lastFailedAt: r.lastFailedAt?.toISOString() ?? null,
+      expectedEveryMinutes: every,
+      overdue: isOverdue(r.lastSucceededAt, r.scheduledSince, every, now),
+    };
+  });
+}

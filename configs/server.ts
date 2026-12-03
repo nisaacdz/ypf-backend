@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import express, { Express } from "express";
 import http from "http";
 import path from "path";
@@ -129,11 +130,20 @@ app.get("/health", (req, res) => {
 // Returns 200 only when every dep is OK; 503 when any check fails so
 // uptime monitors flip red immediately.
 app.get("/healthz", async (req, res) => {
-  const { runReadinessChecks } = await import("@/shared/services/healthService");
+  const { runReadinessChecks, jobHeartbeats } = await import("@/shared/services/healthService");
   const result = await runReadinessChecks();
+  // With YPF Pulse's token, also report background-job heartbeats. Overdue
+  // jobs are listed but don't turn the probe red (uptime is about serving).
+  const token = variables.security.healthToken;
+  const given = req.get("x-health-token");
+  const trusted =
+    !!token && !!given && given.length === token.length &&
+    crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token));
+  const jobs = trusted ? await jobHeartbeats().catch(() => null) : undefined;
+  res.setHeader("Cache-Control", "no-store");
   res.status(result.ok ? 200 : 503).json({
     success: result.ok,
-    data: result,
+    data: jobs === undefined ? result : { ...result, jobs, jobsOk: !!jobs && jobs.every((j) => !j.overdue) },
   });
 });
 

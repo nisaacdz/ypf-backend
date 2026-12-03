@@ -288,6 +288,13 @@
       "when": 1796159281727,
       "tag": "0040_finance_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796332284881,
+      "tag": "0041_people_clock",
+      "breakpoints": true
     }
   ]
 }
