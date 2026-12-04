@@ -41,7 +41,7 @@ export interface PermissionDef {
 }
 
 /** Modules whose permissions need an MFA-verified session by default. */
-export const AAL2_MODULES = new Set(["core", "finance", "hr"]);
+export const AAL2_MODULES = new Set(["core", "finance", "hr", "studio", "pulse"]);
 
 export function requiredAal(def: PermissionDef): 1 | 2 {
   if (def.stepUp) return 2;
@@ -62,6 +62,12 @@ export interface RoleDef {
   scopeTypes: ScopeType[];
   /** Granting needs a reason, and the grant is flagged for access review. */
   sensitive?: boolean;
+  /**
+   * Other modules may add their own permissions to this role with
+   * `extendRole` (e.g. every app adds its read-only rights to the board role),
+   * so one grant covers the whole suite.
+   */
+  extensible?: boolean;
 }
 
 export interface SodConflict {
@@ -97,6 +103,27 @@ export function defineRole(def: RoleDef): RoleDef {
   if (def.scopeTypes.length === 0) throw new Error(`Role "${def.key}" needs at least one scope type`);
   roles.set(def.key, def);
   return def;
+}
+
+/**
+ * Adds a module's permissions to an extensible role defined elsewhere. Only
+ * the module's own permissions may be added, so a module can never widen a
+ * role into another module's data.
+ */
+export function extendRole(roleKey: string, module: string, extra: string[]): RoleDef {
+  const role = roles.get(roleKey);
+  if (!role) throw new Error(`Can't extend unknown role "${roleKey}"`);
+  if (!role.extensible) throw new Error(`Role "${roleKey}" is not extensible`);
+  for (const p of extra) {
+    const def = permissions.get(p);
+    if (!def) throw new Error(`Role "${roleKey}" extension references unknown permission "${p}"`);
+    if (def.module !== module) {
+      throw new Error(`Module "${module}" can only add its own permissions to "${roleKey}", not "${p}"`);
+    }
+  }
+  const next: RoleDef = { ...role, permissions: [...new Set([...role.permissions, ...extra])] };
+  roles.set(roleKey, next);
+  return next;
 }
 
 export function defineSodConflict(roleA: string, roleB: string, reason: string): void {

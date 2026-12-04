@@ -670,7 +670,7 @@
           <pre><code><span class="comment">// 1. Define a new role matcher</span>
 <span class="keyword">export const</span> <span class="const">MEMBER</span> = {
   <span class="comment">// Matches any chapter lead role</span>
-  CHAPTERLEAD: <span class="const">Role</span>.<span class="function">matches</span>(<span class="string">/^MEMBER\.lead\..+$/</span>),
+  CHAPTERLEAD: <span class="const">Role</span>.<span class="function">matches</span>(<span class="string">/^MEMBER\.chapterlead\..+$/</span>),
   
   <span class="comment">// Factory for specific chapter</span>
   <span class="function">chapterLead</span>: (chapterId: <span class="type">string</span>) =>

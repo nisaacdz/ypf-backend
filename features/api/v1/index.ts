@@ -31,6 +31,11 @@ import birthdaysRouter from "./birthdays";
 import { maintenanceGate } from "@/shared/middlewares/maintenance";
 import { coreRouter } from "@/modules/core/routes";
 import { financeRouter } from "@/modules/finance/routes";
+// People, Studio and Pulse have no endpoints yet; importing them registers
+// their roles and permissions so they can be granted, requested and checked.
+import "@/modules/hr/public";
+import "@/modules/studio/public";
+import "@/modules/pulse/public";
 import { authenticateLax } from "@/shared/middlewares/auth";
 
 const apiRouter = Router();

@@ -274,6 +274,13 @@
       "when": 1795112130039,
       "tag": "0038_finance_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796367768514,
+      "tag": "0039_core_role_requests",
+      "breakpoints": true
     }
   ]
 }

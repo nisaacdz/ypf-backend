@@ -22,7 +22,7 @@ export const AuthenticatedUserSchema = z.object({
   // Server-side session id (core.auth_sessions). Optional so tokens issued
   // before sessions existed keep working, at AAL1 and without revocation.
   sid: z.uuid().optional(),
-  roles: z.array(z.string(), { message: "Roles must be an array of strings." }), //eg 'ADMIN.REGULAR', 'MEMBER.president', 'MEMBER.chair.<committee_id>' etc
+  roles: z.array(z.string(), { message: "Roles must be an array of strings." }), //eg 'ADMIN.REGULAR', 'MEMBER.president', 'MEMBER.committeechair.<committee_id>' etc
   profiles: z
     .array(z.enum(Profiles), {
       message: "Profiles must be an array.",

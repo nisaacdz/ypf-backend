@@ -18,6 +18,8 @@ export const CorePermissions = {
   APPROVAL_POLICY_MANAGE: "core.approval_policy.manage",
   WORKFLOW_READ_ALL: "core.workflow.read_all",
   AI_MANAGE: "core.ai.manage",
+  OVERSIGHT_REVIEW: "core.oversight.review",
+  ROLES_APPROVE: "core.roles.approve",
 } as const;
 
 export const CoreRoles = {
@@ -26,6 +28,8 @@ export const CoreRoles = {
   AUDIT_VIEWER: "core.audit_viewer",
   WORKFLOW_ADMIN: "core.workflow_admin",
   AI_ADMIN: "core.ai_admin",
+  OVERSIGHT_ADMIN: "core.oversight_admin",
+  BOARD_MEMBER: "core.board_member",
 } as const;
 
 /**
@@ -34,7 +38,15 @@ export const CoreRoles = {
  * through the role API. Remove a person's legacy role to remove them.
  */
 export const LEGACY_ROLE_BRIDGE: Record<string, string[]> = {
-  "ADMIN.SUPER_ADMIN": [CoreRoles.SECURITY_ADMIN, CoreRoles.AUDIT_VIEWER],
+  "ADMIN.SUPER_ADMIN": [CoreRoles.SECURITY_ADMIN, CoreRoles.AUDIT_VIEWER, CoreRoles.OVERSIGHT_ADMIN],
+};
+
+/**
+ * UMS committees whose chair and members implicitly hold a core role. Members
+ * of the management board get read-only oversight in every app.
+ */
+export const COMMITTEE_ROLE_BRIDGE: Record<string, string[]> = {
+  management_board: [CoreRoles.BOARD_MEMBER],
 };
 
 export function registerCorePolicies(): void {
@@ -105,6 +117,18 @@ export function registerCorePolicies(): void {
     description: "Switch AI features on/off and view AI usage and quality reports",
   });
 
+  definePermission({
+    key: CorePermissions.OVERSIGHT_REVIEW,
+    module: "core",
+    description: "Review decisions in any YPF app: read them, mark them reviewed and ask questions. Never acts on money, people or systems",
+  });
+  definePermission({
+    key: CorePermissions.ROLES_APPROVE,
+    module: "core",
+    description: "Approve or decline role changes that an app's lead asked for (not your own requests)",
+    stepUp: true,
+  });
+
   defineRole({
     key: CoreRoles.SECURITY_ADMIN,
     module: "core",
@@ -151,5 +175,30 @@ export function registerCorePolicies(): void {
     label: "AI administrator",
     permissions: [CorePermissions.AI_MANAGE],
     scopeTypes: ["global"],
+  });
+  // Oversight roles. Each app adds its own read-only permissions with
+  // extendRole(), so these never need app roles alongside them.
+  defineRole({
+    key: CoreRoles.OVERSIGHT_ADMIN,
+    module: "core",
+    label: "UMS super admin (oversight)",
+    permissions: [
+      CorePermissions.OVERSIGHT_REVIEW,
+      CorePermissions.ROLES_READ,
+      CorePermissions.ROLES_APPROVE,
+      CorePermissions.AUDIT_READ,
+    ],
+    scopeTypes: ["global"],
+    sensitive: true,
+    extensible: true,
+  });
+  defineRole({
+    key: CoreRoles.BOARD_MEMBER,
+    module: "core",
+    label: "Management board",
+    permissions: [CorePermissions.OVERSIGHT_REVIEW],
+    scopeTypes: ["global"],
+    sensitive: true,
+    extensible: true,
   });
 }

@@ -42,6 +42,7 @@ export {
   definePermission,
   defineRole,
   defineSodConflict,
+  extendRole,
   getRole,
   SCOPE_TYPES,
 } from "./policy/registry";

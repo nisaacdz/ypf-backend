@@ -3,7 +3,7 @@
  * need an MFA-verified session by default (core rule for the finance
  * module). Sensitive ones also need a fresh step-up.
  */
-import { defineRole, definePermission, defineSodConflict, defineWorkflow, notCreator, withinApprovalLimit } from "@/modules/core/public";
+import { CoreRoles, defineRole, definePermission, defineSodConflict, defineWorkflow, extendRole, notCreator, withinApprovalLimit } from "@/modules/core/public";
 
 export const FinancePermissions = {
   COA_READ: "finance.coa.read",
@@ -44,6 +44,10 @@ export const FinancePermissions = {
   PAYMENT_PREPARE: "finance.payment.prepare",
   PAYMENT_RELEASE: "finance.payment.release",
   PAYOUTS_FREEZE: "finance.payouts.freeze",
+  INCOME_RECORD: "finance.income.record",
+  GRANT_READ: "finance.grant.read",
+  GRANT_MANAGE: "finance.grant.manage",
+  ROLES_REQUEST: "finance.roles.request",
 } as const;
 
 export const FinanceRoles = {
@@ -54,7 +58,24 @@ export const FinanceRoles = {
   BUDGET_HOLDER: "finance.budget_holder",
   EXECUTIVE_APPROVER: "finance.executive_approver",
   BOARD_APPROVER: "finance.board_approver",
+  GRANTS_MANAGER: "finance.grants_manager",
+  ACCESS_ADMIN: "finance.access_admin",
 } as const;
+
+/** Read-only view of everything in Finance, used by auditors and the oversight roles. */
+const READ_ALL = [
+  FinancePermissions.COA_READ,
+  FinancePermissions.JOURNAL_READ,
+  FinancePermissions.REPORT_READ,
+  FinancePermissions.BUDGET_READ,
+  FinancePermissions.SPEND_READ,
+  FinancePermissions.CLAIM_READ,
+  FinancePermissions.ADVANCE_READ,
+  FinancePermissions.VENDOR_READ,
+  FinancePermissions.BILL_READ,
+  FinancePermissions.PAYMENT_READ,
+  FinancePermissions.GRANT_READ,
+];
 
 export const FinanceWorkflows = {
   MANUAL_JOURNAL: "finance.manual_journal",
@@ -270,6 +291,15 @@ export function registerFinancePolicies(): void {
   });
   definePermission({ key: P.PAYOUTS_FREEZE, module: "finance", description: "Emergency stop: freeze all outgoing payments", stepUp: true });
 
+  definePermission({ key: P.INCOME_RECORD, module: "finance", description: "Record money received outside Paystack: cash and MoMo donations, dues, shop sales, banking cash" });
+  definePermission({ key: P.GRANT_READ, module: "finance", description: "View grants, what each donor gave, spent and has left, and donor reports" });
+  definePermission({ key: P.GRANT_MANAGE, module: "finance", description: "Set up grants and their budgets, and prepare donor reports" });
+  definePermission({
+    key: P.ROLES_REQUEST,
+    module: "finance",
+    description: "Ask for someone to be given or lose a Finance role; the UMS super admin approves",
+  });
+
   const scopes = ["global", "entity"] as const;
   defineRole({
     key: FinanceRoles.DIRECTOR,
@@ -285,28 +315,30 @@ export function registerFinancePolicies(): void {
     key: FinanceRoles.ACCOUNTANT,
     module: "finance",
     label: "Accountant / Finance Officer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.VENDOR_MANAGE, P.BILL_READ, P.BILL_MANAGE, P.PAYMENT_READ, P.PAYMENT_PREPARE],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.VENDOR_MANAGE, P.BILL_READ, P.BILL_MANAGE, P.PAYMENT_READ, P.PAYMENT_PREPARE, P.INCOME_RECORD, P.GRANT_READ, P.GRANT_MANAGE],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.TREASURER,
     module: "finance",
     label: "Treasurer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP, P.VENDOR_READ, P.VENDOR_VERIFY, P.VENDOR_BANK_APPROVE, P.BILL_READ, P.PAYMENT_READ, P.PAYMENT_RELEASE, P.PAYOUTS_FREEZE],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP, P.VENDOR_READ, P.VENDOR_VERIFY, P.VENDOR_BANK_APPROVE, P.BILL_READ, P.PAYMENT_READ, P.PAYMENT_RELEASE, P.PAYOUTS_FREEZE, P.INCOME_RECORD, P.GRANT_READ],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.AUDITOR,
     module: "finance",
     label: "External auditor (read-only; grant with an end date)",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.BILL_READ, P.PAYMENT_READ],
+    permissions: [...READ_ALL],
     scopeTypes: [...scopes],
   });
 
   defineRole({
     key: FinanceRoles.BUDGET_HOLDER,
     module: "finance",
-    label: "Budget holder (chapter lead, committee chair, project lead); grant with approvalLimit + currency",
+    // Also the SRS "Approver" (a line manager approving their department's
+    // claims, advances and spend): the same rights, granted at department scope.
+    label: "Budget holder / approver (chapter lead, committee chair, project lead, line manager); grant with approvalLimit + currency",
     permissions: [P.SPEND_APPROVE, P.BUDGET_READ],
     scopeTypes: ["entity", "project", "chapter", "committee", "department"],
   });
@@ -326,6 +358,26 @@ export function registerFinancePolicies(): void {
     scopeTypes: [...scopes],
     sensitive: true,
   });
+  defineRole({
+    key: FinanceRoles.GRANTS_MANAGER,
+    module: "finance",
+    label: "Grants manager (donor grants and reports)",
+    permissions: [P.GRANT_READ, P.GRANT_MANAGE, P.BUDGET_READ, P.REPORT_READ, P.COA_READ],
+    scopeTypes: ["global", "entity", "grant", "fund"],
+  });
+  defineRole({
+    key: FinanceRoles.ACCESS_ADMIN,
+    module: "finance",
+    // SRS "System admin": manages who has which Finance role, sees no money.
+    label: "Finance access admin (asks for role changes; no access to finance data)",
+    permissions: [P.ROLES_REQUEST],
+    scopeTypes: ["global"],
+    sensitive: true,
+  });
+
+  // The oversight roles read everything in Finance and never act on it.
+  extendRole(CoreRoles.OVERSIGHT_ADMIN, "finance", READ_ALL);
+  extendRole(CoreRoles.BOARD_MEMBER, "finance", READ_ALL);
 
   defineWorkflow({ docType: FinanceWorkflows.SPEND_REQUEST, module: "finance", label: "Spend request", resourceType: "spend_request" });
   defineWorkflow({ docType: FinanceWorkflows.BUDGET, module: "finance", label: "Budget", resourceType: "budget" });
@@ -337,6 +389,10 @@ export function registerFinancePolicies(): void {
   // Whoever enters suppliers and bills shouldn't also approve payment details
   // or release payments.
   defineSodConflict(FinanceRoles.ACCOUNTANT, FinanceRoles.TREASURER, "entering suppliers and bills vs approving payment details and releasing payments");
+  // Whoever manages access doesn't also use it to move money.
+  for (const role of [FinanceRoles.DIRECTOR, FinanceRoles.ACCOUNTANT, FinanceRoles.TREASURER]) {
+    defineSodConflict(FinanceRoles.ACCESS_ADMIN, role, "asking for Finance access vs handling money");
+  }
 
   defineWorkflow({
     docType: FinanceWorkflows.MANUAL_JOURNAL,
