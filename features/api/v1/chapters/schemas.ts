@@ -20,6 +20,11 @@ export const CreateChapterSchema = z.object({
   description: z.string("Invalid description format.").optional(),
   foundingDate: z.coerce.date("Invalid date format.").optional(),
   parentId: z.uuid("Invalid parent chapter ID").optional(),
+  campus: z.string().trim().max(200).optional(),
+  region: z.string().trim().max(100).optional(),
+  // "" clears the address; otherwise it must be a real email
+  email: z.union([z.literal(""), z.email("Invalid chapter email.")]).optional(),
+  phone: z.string().trim().max(30).optional(),
 });
 
 export const UpdateChapterSchema = z
@@ -28,6 +33,11 @@ export const UpdateChapterSchema = z
     country: z.string().min(1, "Country is required").optional(),
     description: z.string("Invalid description format.").optional(),
     foundingDate: z.coerce.date("Invalid date format.").optional(),
+    campus: z.string().trim().max(200).optional(),
+    region: z.string().trim().max(100).optional(),
+    // "" clears the address; otherwise it must be a real email
+    email: z.union([z.literal(""), z.email("Invalid chapter email.")]).optional(),
+    phone: z.string().trim().max(30).optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "At least one field must be provided for update.",

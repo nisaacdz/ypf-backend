@@ -37,6 +37,14 @@ export const DocumentTypeEnum = core.enum("document_type", [
 export const NationalIdTypeEnum = core.enum("national_id_type", [
   "ECOWASIDCARD",
 ]);
+// Where a membership stands. Active is the default for a running membership.
+export const MemberStatusEnum = core.enum("member_status", [
+  "ACTIVE",
+  "INACTIVE",
+  "ALUMNI",
+  "SUSPENDED",
+]);
+
 export const ApplicationStatusEnum = core.enum("application_status", [
   "DRAFT",
   "PENDING",
@@ -212,6 +220,7 @@ export const Members = core.table(
       .references(() => Constituents.id, { onDelete: "cascade" }),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
     endedAt: timestamp("ended_at", { withTimezone: true }),
+    status: MemberStatusEnum().default("ACTIVE").notNull(),
   },
   (table) => [
     // Index for constituent membership lookups
@@ -220,6 +229,27 @@ export const Members = core.table(
       table.endedAt,
     ),
   ],
+);
+
+/** Every change to a membership's status: who changed it, when and why. */
+export const MemberStatusChanges = core.table(
+  "member_status_changes",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => Members.id, { onDelete: "cascade" }),
+    fromStatus: MemberStatusEnum("from_status").notNull(),
+    toStatus: MemberStatusEnum("to_status").notNull(),
+    reason: text(),
+    changedBy: uuid("changed_by").references(() => Constituents.id, {
+      onDelete: "set null",
+    }),
+    changedAt: timestamp("changed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [index("idx_member_status_changes_member").on(table.memberId, table.changedAt)],
 );
 
 // ensure non overlapping periods of volunteering at dbms level
@@ -329,6 +359,12 @@ export const Chapters = core.table("chapters", {
   name: text().notNull(),
   country: text().notNull(),
   description: text(),
+  // Contact and location details shown in the UMS chapter directory. The UMS
+  // collected these before the columns existed, so they were silently lost.
+  campus: text(),
+  region: text(),
+  email: text(),
+  phone: text(),
   foundingDate: date("founding_date", { mode: "date" }).notNull().defaultNow(),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   parentId: uuid("parent_id").references((): AnyPgColumn => Chapters.id, {

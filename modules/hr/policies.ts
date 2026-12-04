@@ -37,6 +37,8 @@ export const HrPermissions = {
   RECORDS_MANAGE: "hr.records.manage",
   COMPENSATION_READ: "hr.compensation.read",
   TIMESHEETS_APPROVE: "hr.timesheets.approve",
+  ATTENDANCE_READ: "hr.attendance.read",
+  ATTENDANCE_MANAGE: "hr.attendance.manage",
   RECRUIT: "hr.recruitment.manage",
   REQUISITION_APPROVE: "hr.requisition.approve",
   OFFER_APPROVE: "hr.offer.approve",
@@ -113,6 +115,8 @@ export function registerHrPolicies(): void {
     description: "Approve timesheets built from clock-ins, set programme splits and correct days (never your own)",
     rules: [notCreator()],
   });
+  definePermission({ key: P.ATTENDANCE_READ, module: "hr", description: "See everyone's clock-ins, forgotten clock-outs and work sites" });
+  definePermission({ key: P.ATTENDANCE_MANAGE, module: "hr", description: "Set work sites and clock-in rules", stepUp: true });
   definePermission({ key: P.RECRUIT, module: "hr", description: "Run recruitment: jobs, pipelines, interviews and draft offers" });
   definePermission({ key: P.REQUISITION_APPROVE, module: "hr", description: "Approve requests to hire (never your own)", rules: [notCreator()] });
   definePermission({ key: P.OFFER_APPROVE, module: "hr", description: "Approve job offers (never your own)", rules: [notCreator()], stepUp: true });
@@ -172,7 +176,7 @@ export function registerHrPolicies(): void {
     module: "hr",
     label: "HR Manager",
     permissions: [
-      P.RECORDS_READ, P.RECORDS_MANAGE, P.COMPENSATION_READ, P.TIMESHEETS_APPROVE, P.RECRUIT,
+      P.RECORDS_READ, P.RECORDS_MANAGE, P.COMPENSATION_READ, P.TIMESHEETS_APPROVE, P.ATTENDANCE_READ, P.ATTENDANCE_MANAGE, P.RECRUIT,
       P.REQUISITION_APPROVE, P.OFFER_APPROVE, P.PAYROLL_APPROVE_HR, P.CASES_MANAGE,
       P.CASES_BREAK_GLASS_APPROVE, P.SETTINGS, P.REPORTS, P.SUMMARY_READ, P.AUDIT_READ, P.ROLES_REQUEST,
     ],
@@ -184,7 +188,7 @@ export function registerHrPolicies(): void {
     module: "hr",
     label: "HR Officer",
     // Case work only on cases where they're on the case team (checked by the HR service).
-    permissions: [P.RECORDS_READ, P.RECORDS_MANAGE, P.TIMESHEETS_APPROVE, P.RECRUIT, P.CASES_MANAGE, P.REPORTS, P.SUMMARY_READ],
+    permissions: [P.RECORDS_READ, P.RECORDS_MANAGE, P.TIMESHEETS_APPROVE, P.ATTENDANCE_READ, P.RECRUIT, P.CASES_MANAGE, P.REPORTS, P.SUMMARY_READ],
     scopeTypes: [...scopes],
   });
   defineRole({
@@ -198,7 +202,7 @@ export function registerHrPolicies(): void {
     key: HrRoles.PAYROLL_OFFICER,
     module: "hr",
     label: "Payroll Officer (prepares pay runs)",
-    permissions: [P.RECORDS_READ, P.COMPENSATION_READ, P.PAYROLL_PREPARE, P.REPORTS],
+    permissions: [P.RECORDS_READ, P.COMPENSATION_READ, P.PAYROLL_PREPARE, P.ATTENDANCE_READ, P.REPORTS],
     scopeTypes: ["global", "entity"],
     sensitive: true,
   });
@@ -225,7 +229,7 @@ export function registerHrPolicies(): void {
     key: HrRoles.AUDITOR,
     module: "hr",
     label: "Auditor (read-only; grant with an end date)",
-    permissions: [...READ, P.COMPENSATION_READ, P.SUMMARY_READ, P.AUDIT_READ],
+    permissions: [...READ, P.COMPENSATION_READ, P.ATTENDANCE_READ, P.SUMMARY_READ, P.AUDIT_READ],
     scopeTypes: ["global", "entity"],
   });
   defineRole({

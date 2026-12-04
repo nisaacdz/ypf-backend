@@ -1,5 +1,6 @@
 import { ApiResponse } from "@/shared/types";
 import * as workspaceService from "@/shared/services/workspaceService";
+import * as workspaceRecordsService from "@/shared/services/workspaceRecordsService";
 import type { AuthenticatedUser } from "@/shared/types";
 
 export async function getWorkspaceReport({
@@ -305,4 +306,32 @@ export async function reviewFinanceBudget(input: {
     message: "Finance budget reviewed successfully",
     data,
   };
+}
+
+export async function getWorkspaceRecords(
+  args: Parameters<typeof workspaceRecordsService.getWorkspaceRecords>[0],
+): Promise<ApiResponse<workspaceRecordsService.WorkspaceRecord[]>> {
+  const data = await workspaceRecordsService.getWorkspaceRecords(args);
+  return { success: true, message: "Workspace records fetched successfully", data };
+}
+
+export async function createWorkspaceRecord(
+  args: Parameters<typeof workspaceRecordsService.createWorkspaceRecord>[0],
+): Promise<ApiResponse<{ id: string }>> {
+  const id = await workspaceRecordsService.createWorkspaceRecord(args);
+  return { success: true, message: "Workspace record created successfully", data: { id } };
+}
+
+export async function updateWorkspaceRecord(
+  args: Parameters<typeof workspaceRecordsService.updateWorkspaceRecord>[0],
+): Promise<ApiResponse<{ id: string }>> {
+  const id = await workspaceRecordsService.updateWorkspaceRecord(args);
+  return { success: true, message: "Workspace record updated successfully", data: { id } };
+}
+
+export async function deleteWorkspaceRecord(
+  args: Parameters<typeof workspaceRecordsService.deleteWorkspaceRecord>[0],
+): Promise<ApiResponse<null>> {
+  await workspaceRecordsService.deleteWorkspaceRecord(args);
+  return { success: true, message: "Workspace record deleted successfully", data: null };
 }

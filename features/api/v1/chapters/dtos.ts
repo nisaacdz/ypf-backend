@@ -5,6 +5,10 @@ export type YPFChapter = {
   id: string;
   name: string;
   country: string;
+  campus?: string;
+  region?: string;
+  email?: string;
+  phone?: string;
   featuredPhotoUrl?: string;
   memberCount: number;
   foundingDate: Date;
@@ -25,6 +29,10 @@ export type YPFChapterDetail = {
   name: string;
   country: string;
   description?: string;
+  campus?: string;
+  region?: string;
+  email?: string;
+  phone?: string;
   foundingDate: Date;
   // from chaptermedia table, filter isFeatured = true, sort by latest, limit to 5
   featuredMedia?: {

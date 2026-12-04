@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { getUmsPermissions } from "@/shared/services/umsAccessService";
 import { Router } from "express";
 import * as authHandler from "./authHandler";
 import {
@@ -147,6 +148,24 @@ authRouter.get(
 
       const response = await authHandler.getMe(req.User);
       res.status(200).json(response);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// What this person may do in the UMS (computed from the API's own guards).
+authRouter.get(
+  "/me/access",
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const permissions = await getUmsPermissions(req.User!);
+      res.status(200).json({
+        success: true,
+        message: "Access fetched successfully",
+        data: { permissions },
+      });
     } catch (error) {
       next(error);
     }

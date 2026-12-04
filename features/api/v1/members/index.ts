@@ -17,6 +17,7 @@ import {
   GetMembersQuerySchema,
   EnrollMemberSchema,
   UnenrollMemberSchema,
+  ChangeMemberStatusSchema,
   EnrollRoleSchema,
   UnenrollRoleSchema,
   GetRolesQuerySchema,
@@ -117,6 +118,44 @@ membersRouter.post(
       await redisClient.delCache("/api/v1/members");
       await redisClient.delCache("/api/v1/members/leadership");
       res.status(200).json(response);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// Membership status (active / inactive / alumni / suspended) with history.
+membersRouter.patch(
+  "/:constituentId/status",
+  authenticate,
+  authorize(Visitors.hasRole(ADMIN.SUPER)),
+  validateParams(z.object({ constituentId: z.uuid("Member not found") }), 404),
+  validateBody(ChangeMemberStatusSchema),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const response = await membersHandler.changeMemberStatus({
+        constituentId: req.Params.constituentId,
+        status: req.Body.status,
+        reason: req.Body.reason,
+        changedBy: req.User!.constituentId,
+      });
+      await redisClient.delCache("/api/v1/members");
+      await redisClient.delCache(`/api/v1/members/${req.Params.constituentId}`);
+      res.status(200).json(response);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+membersRouter.get(
+  "/:constituentId/status-history",
+  authenticate,
+  authorize(Visitors.hasRole(ADMIN.SUPER)),
+  validateParams(z.object({ constituentId: z.uuid("Member not found") }), 404),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.status(200).json(await membersHandler.getMemberStatusHistory(req.Params.constituentId));
     } catch (error) {
       next(error);
     }

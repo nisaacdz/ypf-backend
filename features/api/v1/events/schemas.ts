@@ -11,6 +11,8 @@ export const UpdateEventSchema = z.object({
     .optional(),
   description: z.string().optional(),
   objective: z.string().optional(),
+  // Online meeting link; "" clears it
+  meetingLink: z.union([z.literal(""), z.url("Meeting link must be a full web address")]).optional(),
   location: z.string().optional(),
   scheduledStart: z.coerce
     .date({
@@ -43,6 +45,8 @@ export const CreateEventSchema = z.object({
     .max(100, { message: "Event name must not exceed 100 characters." }),
   description: z.string().optional(),
   objective: z.string().optional(),
+  // Online meeting link; "" clears it
+  meetingLink: z.union([z.literal(""), z.url("Meeting link must be a full web address")]).optional(),
   type: z.enum(EventTypeEnum.enumValues, {
     message: "Invalid event type.",
   }),

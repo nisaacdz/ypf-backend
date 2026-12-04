@@ -18,6 +18,8 @@ export type YPFMember = {
   campus?: string;
 
   startedAt?: Date; // membership start date
+  // Current membership status. Set by the members list; leadership lists omit it.
+  status?: "ACTIVE" | "INACTIVE" | "ALUMNI" | "SUSPENDED";
 
   // Current-period dues snapshot. Computed against the latest global Dues
   // row (chapterId IS NULL). Both fields are absent when no dues period is

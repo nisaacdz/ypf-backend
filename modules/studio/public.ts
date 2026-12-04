@@ -7,4 +7,4 @@ import { registerStudioPolicies } from "./policies";
 
 registerStudioPolicies();
 
-export { StudioPermissions, StudioRoles } from "./policies";
+export { StudioPermissions, StudioRoles, registerStudioPolicies } from "./policies";

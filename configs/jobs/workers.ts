@@ -9,6 +9,7 @@ import { backupWorker } from "@/shared/jobs/workers/backupWorker";
 import logger from "@/configs/logger";
 import { registerCoreJobs } from "@/modules/core/public";
 import { registerFinanceJobs } from "@/modules/finance/public";
+import { registerHrJobs } from "@/modules/hr/public";
 import variables from "@/configs/env";
 
 export async function startWorkers() {
@@ -153,6 +154,7 @@ export async function startWorkers() {
 
   // ========== Finance (revenue → ledger sync) ==========
   await registerFinanceJobs(boss);
+  await registerHrJobs(boss);
 
   logger.info("All job workers started and scheduled");
 }

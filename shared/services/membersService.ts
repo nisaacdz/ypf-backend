@@ -2,7 +2,6 @@ import {
   sql,
   and,
   eq,
-  min,
   count,
   ilike,
   isNull,
@@ -10,6 +9,7 @@ import {
   lte,
   gte,
   exists,
+  desc,
   SQL,
 } from "drizzle-orm";
 import z from "zod";
@@ -31,7 +31,7 @@ import logger from "@/configs/logger";
 export async function getMembers(
   query: z.infer<typeof GetMembersQuerySchema>,
 ): Promise<Paginated<YPFMember>> {
-  const { page, pageSize, search, chapterId, committeeId, country, hasTitle } =
+  const { page, pageSize, search, chapterId, committeeId, country, hasTitle, status } =
     query;
   const now = sql<Date>`now()`;
 
@@ -206,6 +206,10 @@ export async function getMembers(
     whereClauses.push(eq(schema.Constituents.country, country));
   }
 
+  if (status) {
+    whereClauses.push(eq(schema.Members.status, status));
+  }
+
   if (chapterId) {
     whereClauses.push(
       exists(
@@ -295,6 +299,7 @@ export async function getMembers(
       country: schema.Constituents.country,
       campus: schema.Constituents.campus,
       startedAt: schema.Members.startedAt,
+      status: schema.Members.status,
       title: topTitleSubquery.titleName,
       chapterId: primaryChapterSubquery.chapterId,
       chapterName: primaryChapterSubquery.chapterName,
@@ -385,6 +390,7 @@ export async function getMembers(
       country: m.country ?? undefined,
       campus: m.campus ?? undefined,
       startedAt: m.startedAt ?? undefined,
+      status: m.status,
       dues: currentDues
         ? {
             paid: amountPaid >= duesAmount && duesAmount > 0,
@@ -1036,4 +1042,79 @@ export async function getMemberStats(): Promise<MemberStats> {
     leadership: leadershipRow,
     joinedThisMonth: joinedRow,
   };
+}
+
+export type MemberStatus = "ACTIVE" | "INACTIVE" | "ALUMNI" | "SUSPENDED";
+
+/**
+ * Change the status of a constituent's current membership and record who
+ * changed it and why. A no-op (no history row) if the status is unchanged.
+ */
+export async function changeMemberStatus(input: {
+  constituentId: string;
+  status: MemberStatus;
+  reason?: string;
+  changedBy: string;
+}): Promise<{ memberId: string; status: MemberStatus; changed: boolean }> {
+  return dbClient.db.transaction(async (tx) => {
+    const [member] = await tx
+      .select({ id: schema.Members.id, status: schema.Members.status })
+      .from(schema.Members)
+      .where(
+        and(
+          eq(schema.Members.constituentId, input.constituentId),
+          or(isNull(schema.Members.endedAt), gte(schema.Members.endedAt, sql`now()`)),
+        ),
+      )
+      .orderBy(desc(schema.Members.startedAt))
+      .limit(1)
+      .for("update");
+
+    if (!member) {
+      throw new ApiError("No current membership found for this person.", 404);
+    }
+    if (member.status === input.status) {
+      return { memberId: member.id, status: member.status, changed: false };
+    }
+
+    await tx
+      .update(schema.Members)
+      .set({ status: input.status })
+      .where(eq(schema.Members.id, member.id));
+    await tx.insert(schema.MemberStatusChanges).values({
+      memberId: member.id,
+      fromStatus: member.status,
+      toStatus: input.status,
+      reason: input.reason || null,
+      changedBy: input.changedBy,
+    });
+    return { memberId: member.id, status: input.status, changed: true };
+  });
+}
+
+/** Status changes across all of a constituent's memberships, newest first. */
+export async function getMemberStatusHistory(constituentId: string) {
+  const rows = await dbClient.db
+    .select({
+      id: schema.MemberStatusChanges.id,
+      fromStatus: schema.MemberStatusChanges.fromStatus,
+      toStatus: schema.MemberStatusChanges.toStatus,
+      reason: schema.MemberStatusChanges.reason,
+      changedAt: schema.MemberStatusChanges.changedAt,
+      changedByFirstName: schema.Constituents.firstName,
+      changedByLastName: schema.Constituents.lastName,
+    })
+    .from(schema.MemberStatusChanges)
+    .innerJoin(schema.Members, eq(schema.MemberStatusChanges.memberId, schema.Members.id))
+    .leftJoin(schema.Constituents, eq(schema.MemberStatusChanges.changedBy, schema.Constituents.id))
+    .where(eq(schema.Members.constituentId, constituentId))
+    .orderBy(desc(schema.MemberStatusChanges.changedAt));
+  return rows.map((r) => ({
+    id: r.id,
+    fromStatus: r.fromStatus,
+    toStatus: r.toStatus,
+    reason: r.reason ?? undefined,
+    changedAt: r.changedAt,
+    changedBy: r.changedByFirstName ? `${r.changedByFirstName} ${r.changedByLastName}` : undefined,
+  }));
 }

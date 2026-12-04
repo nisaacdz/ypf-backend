@@ -7,4 +7,4 @@ import { registerPulsePolicies } from "./policies";
 
 registerPulsePolicies();
 
-export { PulsePermissions, PulseRoles } from "./policies";
+export { PulsePermissions, PulseRoles, registerPulsePolicies } from "./policies";

@@ -133,6 +133,10 @@ export async function getChapters(
       id: schema.Chapters.id,
       name: schema.Chapters.name,
       country: schema.Chapters.country,
+      campus: schema.Chapters.campus,
+      region: schema.Chapters.region,
+      email: schema.Chapters.email,
+      phone: schema.Chapters.phone,
       featuredPhotoExternalId: featuredPhotoSubquery.externalId,
       memberCount: memberCountSubquery.memberCount,
       foundingDate: schema.Chapters.foundingDate,
@@ -228,6 +232,10 @@ export async function getChapters(
     id: c.id,
     name: c.name,
     country: c.country,
+    campus: c.campus ?? undefined,
+    region: c.region ?? undefined,
+    email: c.email ?? undefined,
+    phone: c.phone ?? undefined,
     featuredPhotoUrl: c.featuredPhotoExternalId
       ? mediaUtils.generatePublicMediaUrl(c.featuredPhotoExternalId, {
           resolution: 360,
@@ -261,6 +269,10 @@ export async function getChapterById(
       id: schema.Chapters.id,
       name: schema.Chapters.name,
       country: schema.Chapters.country,
+      campus: schema.Chapters.campus,
+      region: schema.Chapters.region,
+      email: schema.Chapters.email,
+      phone: schema.Chapters.phone,
       description: schema.Chapters.description,
       foundingDate: schema.Chapters.foundingDate,
       archivedAt: schema.Chapters.archivedAt,
@@ -322,6 +334,10 @@ export async function getChapterById(
     name: chapter.name,
     country: chapter.country,
     description: chapter.description ?? undefined,
+    campus: chapter.campus ?? undefined,
+    region: chapter.region ?? undefined,
+    email: chapter.email ?? undefined,
+    phone: chapter.phone ?? undefined,
     foundingDate: chapter.foundingDate,
     featuredMedia: featuredMedia.map((m) => ({
       caption: m.caption ?? undefined,
@@ -362,6 +378,10 @@ export async function createChapter(
       description: input.description,
       foundingDate: input.foundingDate,
       parentId: input.parentId,
+      campus: input.campus,
+      region: input.region,
+      email: input.email,
+      phone: input.phone,
     })
     .returning({ id: schema.Chapters.id });
 
@@ -462,6 +482,10 @@ export async function getChaptersByConstituentId(
       id: schema.Chapters.id,
       name: schema.Chapters.name,
       country: schema.Chapters.country,
+      campus: schema.Chapters.campus,
+      region: schema.Chapters.region,
+      email: schema.Chapters.email,
+      phone: schema.Chapters.phone,
       featuredPhotoExternalId: featuredPhotoSubquery.externalId,
       memberCount: memberCountSubquery.memberCount,
       foundingDate: schema.Chapters.foundingDate,
@@ -510,6 +534,10 @@ export async function getChaptersByConstituentId(
     id: c.id,
     name: c.name,
     country: c.country,
+    campus: c.campus ?? undefined,
+    region: c.region ?? undefined,
+    email: c.email ?? undefined,
+    phone: c.phone ?? undefined,
     featuredPhotoUrl: c.featuredPhotoExternalId
       ? mediaUtils.generatePublicMediaUrl(c.featuredPhotoExternalId, {
           resolution: 360,

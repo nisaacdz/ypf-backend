@@ -194,92 +194,113 @@
     {
       "idx": 27,
       "version": "7",
-      "when": 1795102472686,
-      "tag": "0027_platform_core",
+      "when": 1796158201701,
+      "tag": "0027_stop_data_loss",
       "breakpoints": true
     },
     {
       "idx": 28,
       "version": "7",
-      "when": 1795102500113,
-      "tag": "0028_platform_core_functions",
+      "when": 1796159269727,
+      "tag": "0028_workspace_records",
       "breakpoints": true
     },
     {
       "idx": 29,
       "version": "7",
-      "when": 1795103623620,
-      "tag": "0029_auth_sessions_mfa",
+      "when": 1796159270727,
+      "tag": "0029_platform_core",
       "breakpoints": true
     },
     {
       "idx": 30,
       "version": "7",
-      "when": 1795106314300,
-      "tag": "0030_workflow_engine",
+      "when": 1796159271727,
+      "tag": "0030_platform_core_functions",
       "breakpoints": true
     },
     {
       "idx": 31,
       "version": "7",
-      "when": 1795106930166,
-      "tag": "0031_ai_gateway",
+      "when": 1796159272727,
+      "tag": "0031_auth_sessions_mfa",
       "breakpoints": true
     },
     {
       "idx": 32,
       "version": "7",
-      "when": 1795107418285,
-      "tag": "0032_finance_ledger",
+      "when": 1796159273727,
+      "tag": "0032_workflow_engine",
       "breakpoints": true
     },
     {
       "idx": 33,
       "version": "7",
-      "when": 1795107423188,
-      "tag": "0033_finance_ledger_guards",
+      "when": 1796159274727,
+      "tag": "0033_ai_gateway",
       "breakpoints": true
     },
     {
       "idx": 34,
       "version": "7",
-      "when": 1795108451081,
-      "tag": "0034_finance_budgets_spend",
+      "when": 1796159275727,
+      "tag": "0034_finance_ledger",
       "breakpoints": true
     },
     {
       "idx": 35,
       "version": "7",
-      "when": 1795109435010,
-      "tag": "0035_finance_expense_claims",
+      "when": 1796159276727,
+      "tag": "0035_finance_ledger_guards",
       "breakpoints": true
     },
     {
       "idx": 36,
       "version": "7",
-      "when": 1795110030829,
-      "tag": "0036_finance_advances_petty_cash",
+      "when": 1796159277727,
+      "tag": "0036_finance_budgets_spend",
       "breakpoints": true
     },
     {
       "idx": 37,
       "version": "7",
-      "when": 1795111211839,
-      "tag": "0037_finance_vendors_bills",
+      "when": 1796159278727,
+      "tag": "0037_finance_expense_claims",
       "breakpoints": true
     },
     {
       "idx": 38,
       "version": "7",
-      "when": 1795112130039,
-      "tag": "0038_finance_payments",
+      "when": 1796159279727,
+      "tag": "0038_finance_advances_petty_cash",
       "breakpoints": true
     },
     {
       "idx": 39,
       "version": "7",
-      "when": 1796367768514,
-      "tag": "0039_core_role_requests",
+      "when": 1796159280727,
+      "tag": "0039_finance_vendors_bills",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796159281727,
+      "tag": "0040_finance_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796332284881,
+      "tag": "0041_people_clock",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796371704979,
+      "tag": "0042_core_role_requests",
       "breakpoints": true
     }
   ]

@@ -6,7 +6,7 @@
  * this ledger by the revenue sync (ADR-F-001).
  *
  * Integrity rules enforced by the database (migration
- * 0033_finance_ledger_guards.sql), not just the code:
+ * 0035_finance_ledger_guards.sql), not just the code:
  *  - posted entries and their lines can never be edited or deleted;
  *    corrections are made by reversal,
  *  - an entry can only become POSTED if it balances (Σ debit = Σ credit),

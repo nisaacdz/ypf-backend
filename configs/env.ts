@@ -47,6 +47,9 @@ const envSchema = z
     ALLOWED_ORIGINS: z
       .string()
       .transform((val) => val.split(",").map((s) => s.trim())),
+    // Shared secret for YPF Pulse's health checker: GET /healthz with
+    // "x-health-token: <this>" also returns background-job heartbeats.
+    HEALTH_TOKEN: z.string().min(24).optional(),
 
     // Database
     DATABASE_URL: z.url("A valid DATABASE_URL is required"),
@@ -132,6 +135,7 @@ const envSchema = z
     security: {
       jwtSecret: env.JWT_SECRET,
       allowedOrigins: env.ALLOWED_ORIGINS,
+      healthToken: env.HEALTH_TOKEN,
       encryption: {
         kekKeys: env.CORE_KEK_KEYS,
         kekActive: env.CORE_KEK_ACTIVE,

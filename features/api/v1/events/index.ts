@@ -153,6 +153,22 @@ eventsRouter.get(
   },
 );
 
+// Members-only and never cached: the event list/detail responses are cached
+// and shared with the public website, so the link is served separately.
+eventsRouter.get(
+  "/:id/meeting-link",
+  authenticate,
+  validateParams(z.object({ id: z.uuid("Invalid Request") }), 404),
+  authorize(Visitors.AUTHENTICATED),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.status(200).json(await eventsHandler.getEventMeetingLink(req.Params.id));
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
 eventsRouter.get(
   "/:id",
   authenticateLax,

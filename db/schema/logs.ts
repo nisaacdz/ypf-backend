@@ -7,7 +7,10 @@ import {
   text,
   unique,
   index,
+  jsonb,
+  check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { Committees, Constituents, Documents } from "./core";
 
 export const logs = pgSchema("logs");
@@ -122,6 +125,74 @@ export const WorkspaceNotes = logs.table(
   ],
 );
 
+/**
+ * Which UMS workspace a typed record belongs to. These are the committee
+ * workspaces that stay in the UMS (the others move to Finance, People,
+ * Studio and Pulse).
+ */
+export const WorkspaceRecordKindEnum = logs.enum("workspace_record_kind", [
+  "governance",
+  "legal",
+  "welfare",
+  "sponsorship",
+  "institutional",
+  "records",
+]);
+
+export const WorkspaceRecordPriorityEnum = logs.enum(
+  "workspace_record_priority",
+  ["LOW", "MEDIUM", "HIGH", "URGENT"],
+);
+
+/**
+ * Typed committee workspace records (cases, contracts, approvals, partner
+ * pipeline...). Replaces JSON stored in workspace_notes.body. The columns every
+ * workspace shares are real columns; the fields that only one workspace uses
+ * live in `fields`, which the API validates against that workspace's list.
+ */
+export const WorkspaceRecords = logs.table(
+  "workspace_records",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    committeeId: uuid("committee_id")
+      .notNull()
+      .references(() => Committees.id, { onDelete: "cascade" }),
+    workspace: WorkspaceRecordKindEnum().notNull(),
+    area: text().notNull(),
+    category: text().notNull(),
+    title: text().notNull(),
+    status: text().notNull().default("OPEN"),
+    priority: WorkspaceRecordPriorityEnum().notNull().default("MEDIUM"),
+    owner: text(),
+    details: text().notNull(),
+    outcome: text(),
+    fields: jsonb()
+      .$type<Record<string, string | number | boolean>>()
+      .notNull()
+      .default({}),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "restrict" }),
+    updatedBy: uuid("updated_by").references(() => Constituents.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("idx_workspace_records_committee").on(
+      table.committeeId,
+      table.workspace,
+      table.area,
+    ),
+  ],
+);
+
 export const WorkspaceAttachments = logs.table(
   "workspace_attachments",
   {
@@ -129,9 +200,13 @@ export const WorkspaceAttachments = logs.table(
     committeeId: uuid("committee_id")
       .notNull()
       .references(() => Committees.id, { onDelete: "cascade" }),
-    noteId: uuid("note_id")
-      .notNull()
-      .references(() => WorkspaceNotes.id, { onDelete: "cascade" }),
+    // An attachment hangs off a typed record or (older ones) a note.
+    noteId: uuid("note_id").references(() => WorkspaceNotes.id, {
+      onDelete: "cascade",
+    }),
+    recordId: uuid("record_id").references(() => WorkspaceRecords.id, {
+      onDelete: "cascade",
+    }),
     documentId: uuid("document_id")
       .notNull()
       .references(() => Documents.id, { onDelete: "cascade" }),
@@ -147,5 +222,13 @@ export const WorkspaceAttachments = logs.table(
   },
   (table) => [
     index("idx_workspace_attachments_note").on(table.committeeId, table.noteId),
+    index("idx_workspace_attachments_record").on(
+      table.committeeId,
+      table.recordId,
+    ),
+    check(
+      "workspace_attachments_parent",
+      sql`${table.noteId} IS NOT NULL OR ${table.recordId} IS NOT NULL`,
+    ),
   ],
 );

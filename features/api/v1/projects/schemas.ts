@@ -124,6 +124,7 @@ export const CreateProjectSchema = z.object({
   budget: z.coerce.number().nonnegative().optional(),
   targetVolunteers: z.coerce.number().int().positive().optional(),
   chapterId: z.uuid({ message: "Invalid chapter ID format." }).optional(),
+  committeeId: z.uuid({ message: "Invalid committee ID format." }).optional(),
 });
 
 export const UpdateProjectSchema = z.object({
@@ -161,6 +162,8 @@ export const UpdateProjectSchema = z.object({
   budget: z.coerce.number().nonnegative().optional(),
   // null clears the target (no volunteer cap shown on the website).
   targetVolunteers: z.coerce.number().int().positive().nullable().optional(),
+  // Owning committee; null clears it.
+  committeeId: z.uuid({ message: "Invalid committee ID format." }).nullable().optional(),
 });
 
 export const UpdateProjectMediumSchema = z.object({

@@ -7,7 +7,7 @@
  * not resolve the `@/` alias.
  *
  * Triggers, SQL functions and seed rows that Drizzle can't express live in the
- * hand-written migration `0028_platform_core_functions.sql`.
+ * hand-written migration `0030_platform_core_functions.sql`.
  */
 import { sql } from "drizzle-orm";
 import {

@@ -7,4 +7,5 @@ import { registerHrPolicies } from "./policies";
 
 registerHrPolicies();
 
-export { HrPermissions, HrRoles, HrWorkflows, DEFAULT_CASE_ACCESS_POLICY } from "./policies";
+export { HrPermissions, HrRoles, HrWorkflows, DEFAULT_CASE_ACCESS_POLICY, registerHrPolicies } from "./policies";
+export { registerHrJobs, HrQueues } from "./jobs";

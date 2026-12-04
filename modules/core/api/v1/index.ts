@@ -29,12 +29,14 @@ import { listPermissions, listRoles, requiredAal, SCOPE_TYPES, stepUpSeconds } f
 import identityRouter from "./identity";
 import workflowsRouter from "./workflows";
 import aiRouter from "./ai";
+import meRouter from "./me";
 
 const coreRouter = Router();
 coreRouter.use(authenticate);
 coreRouter.use(identityRouter);
 coreRouter.use(workflowsRouter);
 coreRouter.use(aiRouter);
+coreRouter.use(meRouter);
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) =>

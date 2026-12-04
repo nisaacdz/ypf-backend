@@ -11,7 +11,7 @@ import {
   index,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
-import { Chapters, Constituents, Documents, Media, citext } from "./core";
+import { Chapters, Committees, Constituents, Documents, Media, citext } from "./core";
 import { TargetingFilter } from "@/shared/types/targeting";
 
 export const activities = pgSchema("activities");
@@ -69,6 +69,10 @@ export const Projects = activities.table("projects", {
   status: ProjectStatusEnum().default("UPCOMING").notNull(),
   budget: numeric("budget", { precision: 12, scale: 2 }),
   targetVolunteers: integer("target_volunteers"),
+  // The committee that owns and runs the project (UMS "owning committee").
+  committeeId: uuid("committee_id").references(() => Committees.id, {
+    onDelete: "set null",
+  }),
   chapterId: uuid("chapter_id").references(() => Chapters.id, {
     onDelete: "set null",
   }),
@@ -88,6 +92,9 @@ export const Events = activities.table("events", {
   location: text(),
   objective: text(),
   description: text(),
+  // Online meeting link (Zoom/Meet/…). Used to be packed into `objective`
+  // as "Meeting link: …", which showed it on the public website.
+  meetingLink: text("meeting_link"),
   status: EventStatusEnum().default("UPCOMING").notNull(),
   maxCapacity: integer("max_capacity"),
   projectId: uuid("project_id").references(() => Projects.id, {
