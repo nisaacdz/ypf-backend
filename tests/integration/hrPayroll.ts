@@ -89,7 +89,18 @@ describe("People payroll", () => {
   const emps: string[] = [];
   const v = (x: { id: string }) => R.viewerFor(x.id);
 
+  // The test months are fixed, so a run that crashed before its clean-up
+  // would block the next one: clear them on the way in as well as out.
+  const dropTestRuns = async () => {
+    const runs = await dbClient.db.select({ id: PayRuns.id }).from(PayRuns).where(inArray(PayRuns.period, [P, NEXT]));
+    if (runs.length) {
+      await dbClient.db.delete(Payslips).where(inArray(Payslips.runId, runs.map((r) => r.id)));
+      await dbClient.db.delete(PayRuns).where(inArray(PayRuns.id, runs.map((r) => r.id)));
+    }
+  };
+
   beforeAll(async () => {
+    await dropTestRuns();
     [officer, hrm, fd, staff, staff2] = await Promise.all([person("Officer", HrRoles.PAYROLL_OFFICER), person("Akosua", HrRoles.MANAGER), person("Fin", HrRoles.PAYROLL_APPROVER), person("Staff"), person("Second")]);
     dept = (await R.saveDepartment(await v(hrm), { name: `Payroll ${tag}` }, hrm.actor)).id;
     grade = (await R.saveGrade(await v(hrm), { code: `P${tag.slice(0, 4)}`, name: "Officer", min: "2000.00", mid: "4000.00", max: "6000.00" }, hrm.actor, pin())).id;
@@ -109,11 +120,7 @@ describe("People payroll", () => {
       await dbClient.db.delete(PayItems).where(inArray(PayItems.employeeId, emps));
       await dbClient.db.delete(StaffLoans).where(inArray(StaffLoans.employeeId, emps));
     }
-    const runs = await dbClient.db.select({ id: PayRuns.id }).from(PayRuns).where(inArray(PayRuns.period, [P, NEXT]));
-    if (runs.length) {
-      await dbClient.db.delete(Payslips).where(inArray(Payslips.runId, runs.map((r) => r.id)));
-      await dbClient.db.delete(PayRuns).where(inArray(PayRuns.id, runs.map((r) => r.id)));
-    }
+    await dropTestRuns();
     if (emps.length) await dbClient.db.delete(Employees).where(inArray(Employees.id, emps));
     if (grade) await dbClient.db.delete(Grades).where(eq(Grades.id, grade));
     if (dept) await dbClient.db.delete(Departments).where(eq(Departments.id, dept));

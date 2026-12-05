@@ -18,6 +18,12 @@ jobs:
   # -----------------------------------------------
   build-and-test:
     runs-on: ubuntu-latest
+    # The test suite shares one database. A push to prod starts this workflow
+    # and the prod deploy together; two suites at once clash over the same
+    # rows, so they take turns.
+    concurrency:
+      group: backend-test-database
+      cancel-in-progress: false
     environment: "CI/CD Environment"
     env:
       NODE_ENV: test
