@@ -407,6 +407,34 @@
       "when": 1796474277258,
       "tag": "0057_hr_documents_probation_letters",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796476137081,
+      "tag": "0058_hr_leave_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796487338234,
+      "tag": "0059_hr_recruitment",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796488349519,
+      "tag": "0060_hr_payroll",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796489321384,
+      "tag": "0061_hr_grow_engage",
+      "breakpoints": true
     }
   ]
 }

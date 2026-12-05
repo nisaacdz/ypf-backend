@@ -18,7 +18,7 @@ export type { Db, Tx, DbOrTx } from "./db/types";
 export { setActorContext, withActorContext } from "./db/context";
 
 // Audit
-export { recordAuditEvent, verifyAuditChain, latestAuditEvents } from "./audit/auditLog";
+export { recordAuditEvent, verifyAuditChain, latestAuditEvents, moduleAuditEvents } from "./audit/auditLog";
 export type { AuditEventInput, ChainVerification } from "./audit/auditLog";
 export { redact, maskTail } from "./audit/redact";
 
@@ -47,11 +47,11 @@ export {
   SCOPE_TYPES,
 } from "./policy/registry";
 export type { PermissionDef, RoleDef, ScopeType } from "./policy/registry";
-export { evaluate, scopesFor } from "./policy/engine";
+export { evaluate, isActive, scopesFor } from "./policy/engine";
 export type { Decision, Grant, PolicyContext, Scope, Subject } from "./policy/engine";
 export { notCreator, notPriorActor, withinApprovalLimit } from "./policy/rules";
 export { requirePermission, can, checkPermission, getRequestSubject } from "./policy/middleware";
-export { loadSubject, assignRole, revokeRole, revokeAllRoles } from "./policy/assignments";
+export { loadSubject, assignRole, revokeRole, revokeAllRoles, activeRoleHolders } from "./policy/assignments";
 export { CorePermissions, CoreRoles } from "./policy/corePolicies";
 
 // Sessions, MFA, assurance (used by the shared auth middleware and modules)

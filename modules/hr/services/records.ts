@@ -13,14 +13,15 @@
  */
 import { randomUUID } from "crypto";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
-import { AuditEvents } from "@/modules/core/db/schema";
 import dbClient from "@/configs/db";
 import { Constituents } from "@/db/schema/core";
 import { Projects } from "@/db/schema/activities";
 import { ApiError } from "@/shared/types";
 import {
   evaluate,
+  isActive,
   getFieldEncryptor,
+  moduleAuditEvents,
   hasFreshApproval,
   loadSubject,
   nextDocumentNumber,
@@ -74,6 +75,20 @@ export interface Viewer {
   rolesRequest: boolean;
   audit: boolean;
   summary: boolean;
+  /** HR approves timesheets (hr.manager, hr.officer). */
+  timesheets: boolean;
+  attendance: boolean;
+  recruit: boolean;
+  approveRequisition: boolean;
+  approveOffer: boolean;
+  payrollPrepare: boolean;
+  payrollApproveHr: boolean;
+  payrollApprove: boolean;
+  cases: boolean;
+  breakGlass: boolean;
+  reports: boolean;
+  /** People roles held today (hr.manager, hr.executive, …), for rules tied to a role. */
+  roles: string[];
 }
 
 export async function viewerFor(constituentId: string, legacyRoles: string[] = []): Promise<Viewer> {
@@ -91,14 +106,30 @@ export async function viewerFor(constituentId: string, legacyRoles: string[] = [
     rolesRequest: holds(P.ROLES_REQUEST),
     audit: holds(P.AUDIT_READ),
     summary: holds(P.SUMMARY_READ),
+    timesheets: holds(P.TIMESHEETS_APPROVE),
+    attendance: holds(P.ATTENDANCE_READ),
+    recruit: holds(P.RECRUIT),
+    approveRequisition: holds(P.REQUISITION_APPROVE),
+    approveOffer: holds(P.OFFER_APPROVE),
+    payrollPrepare: holds(P.PAYROLL_PREPARE),
+    payrollApproveHr: holds(P.PAYROLL_APPROVE_HR),
+    payrollApprove: holds(P.PAYROLL_APPROVE),
+    cases: holds(P.CASES_MANAGE),
+    breakGlass: holds(P.CASES_BREAK_GLASS_APPROVE),
+    reports: holds(P.REPORTS),
   };
+  const now = new Date();
+  const roles = [...new Set(subject.grants.filter((g) => g.role.startsWith("hr.") && isActive(g, now)).map((g) => g.role))];
   const staff = Boolean(me) || holds(P.SELF_SERVICE) || Object.values(v).some((x) => x === true);
-  return { ...v, staff };
+  return { ...v, roles, staff };
 }
 
 export function needStaff(v: Viewer) {
   if (!v.staff) throw new ApiError("YPF People is for YPF staff. Ask HR to add you.", 403, "NOT_STAFF");
 }
+/** Holds one of these People roles. */
+export const hasRole = (v: Viewer, ...roles: string[]) => roles.some((r) => v.roles.includes(r));
+
 export function needManage(v: Viewer) {
   if (!v.manage) throw new ApiError("Only HR can change staff records", 403, "FORBIDDEN");
 }
@@ -126,6 +157,14 @@ async function unseal<T>(envelope: string | null, ctx: string): Promise<T | null
   if (!envelope) return null;
   return JSON.parse(await getFieldEncryptor().decrypt(envelope, ctx)) as T;
 }
+/** Starting pay sealed the way staff records keep it (for an employee made from a signed offer). */
+export const sealPay = (p: Pay) => seal(checkPay(p), CTX.pay);
+/** Reads a staff record's pay (callers check who may see it). */
+export const openPay = (payEnc: string | null) => unseal<Pay>(payEnc, CTX.pay);
+/** Reads a staff record's salary account and personal details (callers check who may see them). */
+export const openBank = (bankEnc: string | null) => unseal<Bank>(bankEnc, CTX.bank);
+export const openPersonal = (personalEnc: string | null) => unseal<Personal>(personalEnc, CTX.personal);
+export const openJobChangePay = (payEnc: string | null) => unseal<{ from: string; to: string }>(payEnc, CTX.jobChangePay);
 const accountIndex = (n: string) => getFieldEncryptor().blindIndex(n, CTX.bankBidx);
 
 // ─── Settings ───────────────────────────────────────────────────────────────
@@ -150,8 +189,7 @@ export async function getSettings(db: DbOrTx = dbClient.db): Promise<Settings & 
   return { ...merged, attendance };
 }
 
-const SETTINGS_SECTIONS = ["organisation", "approvals", "security", "gtai", "attendance"] as const;
-export type PeopleSettingsSection = (typeof SETTINGS_SECTIONS)[number];
+export type PeopleSettingsSection = "organisation" | "approvals" | "security" | "gtai" | "attendance";
 
 /** HR Manager only, with the approval PIN and a reason; each change is audited. */
 export async function updateSettings(
@@ -205,7 +243,7 @@ export async function updateSettings(
 // ─── Organisation ───────────────────────────────────────────────────────────
 
 type ProjectName = (id: string | null) => string;
-async function projectNames(): Promise<ProjectName> {
+export async function projectNames(): Promise<ProjectName> {
   const rows = await dbClient.db.select({ id: Projects.id, name: Projects.title }).from(Projects);
   const m = new Map(rows.map((r) => [r.id, r.name]));
   return (id) => (id ? (m.get(id) ?? "Programme") : "General / admin");
@@ -943,7 +981,7 @@ const LABEL: Record<string, string> = {
 /** People's audit log, newest first (HR Manager and auditors). Restricted values were never written to it. */
 export async function hrAuditLog(v: Viewer, limit = 500) {
   if (!v.audit) throw new ApiError("You don't have permission to read the People audit log", 403, "FORBIDDEN");
-  const rows = await dbClient.db.select().from(AuditEvents).where(eq(AuditEvents.module, "hr")).orderBy(desc(AuditEvents.seq)).limit(Math.min(Math.max(limit, 1), 500));
+  const rows = await moduleAuditEvents("hr", limit);
   const people = [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))];
   const names = people.length
     ? new Map((await dbClient.db.select({ id: Constituents.id, first: Constituents.firstName, last: Constituents.lastName }).from(Constituents).where(inArray(Constituents.id, people))).map((c) => [c.id, `${c.first} ${c.last}`]))

@@ -30,8 +30,7 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import { validateBody, validateParams, validateQuery } from "@/shared/middlewares/validate";
 import { ApiError, type ApiResponse } from "@/shared/types";
-import { actorFromRequest, requestContextFrom } from "@/modules/core/public";
-import { getAuthState } from "@/modules/core/identity/sessions";
+import { actorFromRequest, getAuthState, requestContextFrom } from "@/modules/core/public";
 import * as R from "../../services/records";
 import { listPeopleNotifications, markPeopleNotificationsRead } from "../../services/notifications";
 
@@ -65,7 +64,9 @@ recordsRouter.get(
   "/whoami",
   wrap(async (req, res) => {
     const v = await viewer(req);
-    const { constituentId: _c, employeeId: _e, ...can } = v;
+    const { constituentId, employeeId, ...can } = v;
+    void constituentId;
+    void employeeId;
     ok(res, { ...(await R.whoAmI(v)), can });
   }),
 );

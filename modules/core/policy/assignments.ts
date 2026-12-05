@@ -396,3 +396,13 @@ export async function revokeAllRoles(
   }
   return rows.length;
 }
+
+/** Who holds a role right now (constituent ids), e.g. to route work to the HR Manager. */
+export async function activeRoleHolders(role: string, db: DbOrTx = dbClient.db): Promise<string[]> {
+  const now = new Date().toISOString();
+  const rows = await db
+    .select({ id: RoleAssignments.constituentId })
+    .from(RoleAssignments)
+    .where(and(eq(RoleAssignments.role, role), isNull(RoleAssignments.revokedAt), sql`${RoleAssignments.validFrom} <= ${now}`, sql`(${RoleAssignments.validUntil} IS NULL OR ${RoleAssignments.validUntil} > ${now})`));
+  return [...new Set(rows.map((r) => r.id))];
+}

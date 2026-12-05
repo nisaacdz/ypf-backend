@@ -25,4 +25,6 @@ export { payoutTarget } from "./services/vendors";
 export { postSystemJournal, reverseJournal } from "./services/journals";
 export type { SystemJournalInput } from "./services/journals";
 export { getEntityByCode, ensureEntity, setupLedger, YPF_GHANA } from "./services/setup";
+export { staffBudgetCheck, financeClearanceFor, postPayrollJournal } from "./services/hrBridge";
+export type { PayrollJournalLine } from "./services/hrBridge";
 export { registerFinanceJobs } from "./jobs";
