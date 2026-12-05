@@ -250,10 +250,48 @@ async function resolveApplicantConstituent(
   return existing.id;
 }
 
+/** Governance bodies: members are appointed to these, not applied into. */
+export const COMMITTEES_NOT_OPEN_TO_APPLICANTS = new Set([
+  "executives",
+  "management_board",
+  "advisory_board",
+]);
+
+/**
+ * The chapter and committee an applicant picks must exist and be open. An
+ * unknown id used to surface as a 500 from the foreign key.
+ */
+export async function assertPreferencesOpen(chapterId?: string, committeeId?: string) {
+  if (chapterId) {
+    const [chapter] = await dbClient.db
+      .select({ archivedAt: schema.Chapters.archivedAt })
+      .from(schema.Chapters)
+      .where(eq(schema.Chapters.id, chapterId))
+      .limit(1);
+    if (!chapter || chapter.archivedAt) {
+      throw new ApiError("The chapter you picked is no longer available. Please choose another.", 400);
+    }
+  }
+  if (committeeId) {
+    const [committee] = await dbClient.db
+      .select({ alias: schema.Committees.alias, archivedAt: schema.Committees.archivedAt })
+      .from(schema.Committees)
+      .where(eq(schema.Committees.id, committeeId))
+      .limit(1);
+    if (!committee || committee.archivedAt || COMMITTEES_NOT_OPEN_TO_APPLICANTS.has(committee.alias)) {
+      throw new ApiError("The committee you picked isn't open to applicants. Please choose another.", 400);
+    }
+  }
+}
+
 export async function createMembershipApplication(
   data: CreateMembershipApplication,
 ) {
   const { constituent: constituentData, ...remApplicationData } = data;
+  await assertPreferencesOpen(
+    remApplicationData.preferredChapterId,
+    remApplicationData.preferredCommitteeId,
+  );
   const result = await dbClient.db.transaction(async (tx) => {
     const constituentId = await resolveApplicantConstituent(
       tx,
@@ -708,6 +746,55 @@ export async function getMembershipApplicationById(
   return detail;
 }
 
+/**
+ * On approval, puts the new member in the chapter they picked on the form.
+ * Skipped when they chose none, the chapter has since been archived, or they
+ * already belong to a chapter (e.g. a returning member). The committee they
+ * picked stays a preference: joining a committee means a committee title and
+ * workspace access, which the committee assigns itself.
+ */
+async function placeInPreferredChapter(
+  tx: Executor,
+  membershipApplicationId: string,
+  memberId: string,
+) {
+  const now = new Date();
+  const [pref] = await tx
+    .select({
+      chapterId: schema.MembershipApplications.preferredChapterId,
+      archivedAt: schema.Chapters.archivedAt,
+    })
+    .from(schema.MembershipApplications)
+    .innerJoin(
+      schema.Chapters,
+      eq(schema.MembershipApplications.preferredChapterId, schema.Chapters.id),
+    )
+    .where(eq(schema.MembershipApplications.id, membershipApplicationId))
+    .limit(1);
+  if (!pref?.chapterId || pref.archivedAt) return;
+
+  const [current] = await tx
+    .select({ id: schema.ChapterMemberships.id })
+    .from(schema.ChapterMemberships)
+    .where(
+      and(
+        eq(schema.ChapterMemberships.memberId, memberId),
+        or(
+          isNull(schema.ChapterMemberships.endedAt),
+          gt(schema.ChapterMemberships.endedAt, now),
+        ),
+      ),
+    )
+    .limit(1);
+  if (current) return;
+
+  await tx.insert(schema.ChapterMemberships).values({
+    memberId,
+    chapterId: pref.chapterId,
+    startedAt: now,
+  });
+}
+
 export async function updateMembershipApplicationStatus(
   id: string,
   newStatus: ApplicationStatus,
@@ -788,12 +875,19 @@ export async function updateMembershipApplicationStatus(
         )
         .limit(1);
 
-      if (!activeMember) {
-        await tx.insert(schema.Members).values({
-          constituentId: updatedBase.constituentId,
-          startedAt: new Date(),
-        });
-      }
+      const memberId =
+        activeMember?.id ??
+        (
+          await tx
+            .insert(schema.Members)
+            .values({
+              constituentId: updatedBase.constituentId,
+              startedAt: new Date(),
+            })
+            .returning({ id: schema.Members.id })
+        )[0].id;
+
+      await placeInPreferredChapter(tx, id, memberId);
     }
 
     return updatedBase;

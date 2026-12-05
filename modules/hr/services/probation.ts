@@ -30,7 +30,7 @@ function checkinsFor(start: string, end: string): ProbationCheckin[] {
 }
 
 /** Makes sure everyone with a probation end date has an open review. */
-async function syncProbations() {
+export async function syncProbations() {
   const [people, open] = await Promise.all([
     dbClient.db
       .select({ id: Employees.id, hireDate: Employees.hireDate, probationEnd: Employees.probationEnd })

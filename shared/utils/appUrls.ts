@@ -75,3 +75,9 @@ export function getEmailLogoUrl(): string {
 
   return logoUrl;
 }
+
+/** YPF People (careers pages and offer links for candidates). */
+export function getPeopleUrl(): string {
+  const fallback = variables.app.isProduction ? "https://people.ypfafrica.org" : "http://localhost:3200";
+  return normalizeBaseUrl(variables.app.peopleUrl, fallback);
+}

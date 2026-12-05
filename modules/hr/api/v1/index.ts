@@ -43,6 +43,10 @@ import {
 } from "../../services/clock";
 import recordsRouter from "./records";
 import paperworkRouter from "./paperwork";
+import timeRouter from "./time";
+import hiringRouter from "./hiring";
+import payrollRouter from "./payroll";
+import growRouter from "./grow";
 
 const hrRouter = Router();
 hrRouter.use(authenticate);
@@ -213,6 +217,13 @@ hrRouter.patch(
   wrap(async (req, res) => ok(res, await updatePolicy(userActor(req), req.Body, requestContextFrom(req)), 200, "Rules saved")),
 );
 
+// Recruitment, joiners and leavers, policies: ./hiring.ts.
+hrRouter.use(hiringRouter);
+// Payroll, pay items, staff loans: ./payroll.ts.
+hrRouter.use(payrollRouter);
+hrRouter.use(growRouter);
+// Leave, timesheets, attendance review: ./time.ts.
+hrRouter.use(timeRouter);
 // Documents, probation, contracts, compliance, letters: ./paperwork.ts.
 hrRouter.use(paperworkRouter);
 // Staff records: see ./records.ts for the routes.

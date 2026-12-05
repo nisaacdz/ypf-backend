@@ -8,7 +8,7 @@ import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
 import { recordAuditEvent, type Actor, type RequestContext } from "@/modules/core/public";
-import { AttendancePolicy, ClockEntries, WorkSites, type ClockProofRecord } from "../db/schema";
+import { AttendancePolicy, ClockEntries, WorkSites, type ClockProofRecord, type ClockReview } from "../db/schema";
 
 export const CLOCK_APPS = ["UMS", "FINANCE", "PEOPLE", "STUDIO", "PULSE"] as const;
 export type ClockApp = (typeof CLOCK_APPS)[number];
@@ -40,6 +40,7 @@ export type ClockEntryDto = {
   proofIn: ClockProofDto;
   proofOut?: ClockProofDto;
   flags: string[];
+  review: ClockReview | null;
 };
 
 export type ClockInput = {
@@ -179,11 +180,12 @@ export function toEntryDto(row: EntryRow, withPhotos: boolean): ClockEntryDto {
     proofIn: toProofDto(row.proofIn, withPhotos ? toDataUrl(row.photoIn, row.photoInType) : null),
     ...(row.proofOut ? { proofOut: toProofDto(row.proofOut, withPhotos ? toDataUrl(row.photoOut, row.photoOutType) : null) } : {}),
     flags: row.flags,
+    review: row.review ?? null,
   };
 }
 
 /** Columns without the selfie bytes, for lists. */
-const listColumns = {
+export const listColumnsForReview = {
   id: ClockEntries.id,
   constituentId: ClockEntries.constituentId,
   app: ClockEntries.app,
@@ -196,6 +198,7 @@ const listColumns = {
   flags: ClockEntries.flags,
   proofIn: ClockEntries.proofIn,
   proofOut: ClockEntries.proofOut,
+  review: ClockEntries.review,
   createdAt: ClockEntries.createdAt,
 };
 const withoutPhotos = (r: Omit<EntryRow, "photoIn" | "photoInType" | "photoOut" | "photoOutType">): EntryRow => ({
@@ -215,7 +218,7 @@ export async function myClock(constituentId: string, now = new Date()) {
     .from(ClockEntries)
     .where(and(eq(ClockEntries.constituentId, constituentId), eq(ClockEntries.workDate, date)));
   const recent = await dbClient.db
-    .select(listColumns)
+    .select(listColumnsForReview)
     .from(ClockEntries)
     .where(eq(ClockEntries.constituentId, constituentId))
     .orderBy(desc(ClockEntries.workDate))
@@ -343,7 +346,7 @@ export async function listEntries(filter: { from: string; to: string; constituen
   const conds = [gte(ClockEntries.workDate, filter.from), lte(ClockEntries.workDate, filter.to)];
   if (filter.constituentId) conds.push(eq(ClockEntries.constituentId, filter.constituentId));
   const rows = await dbClient.db
-    .select(listColumns)
+    .select(listColumnsForReview)
     .from(ClockEntries)
     .where(and(...conds))
     .orderBy(desc(ClockEntries.workDate), asc(ClockEntries.clockInAt))
@@ -426,7 +429,7 @@ export async function openPastEntries(now = new Date()) {
   const policy = await getPolicy();
   const { date } = localDayAndMinutes(now, policy.timezone);
   return dbClient.db
-    .select(listColumns)
+    .select(listColumnsForReview)
     .from(ClockEntries)
     .where(and(lt(ClockEntries.workDate, date), sql`${ClockEntries.clockOutAt} IS NULL`))
     .orderBy(desc(ClockEntries.workDate))

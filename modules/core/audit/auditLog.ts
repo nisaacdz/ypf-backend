@@ -178,3 +178,8 @@ export async function latestAuditEvents(
     .orderBy(desc(AuditEvents.seq))
     .limit(500);
 }
+
+/** One module's audit log, newest first (for that module's audit screen). */
+export async function moduleAuditEvents(module: string, limit = 500, db: DbOrTx = dbClient.db): Promise<(typeof AuditEvents.$inferSelect)[]> {
+  return db.select().from(AuditEvents).where(eq(AuditEvents.module, module)).orderBy(desc(AuditEvents.seq)).limit(Math.min(Math.max(limit, 1), 500));
+}
