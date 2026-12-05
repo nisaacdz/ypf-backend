@@ -137,13 +137,15 @@ describe("platform core: audit log", () => {
   });
 
   it("rolls back with the business transaction", async () => {
-    const before = await verifyAuditChain(1);
+    // Other test files write audit events at the same time, so look for this
+    // event itself rather than comparing the chain's last number.
+    const marker = `rolled-back-${randomUUID()}`;
     await inRolledBackTx(async (tx) => {
-      await recordAuditEvent(tx, { actor: SYSTEM, module: "core", action: "test.rolled_back" });
+      await recordAuditEvent(tx, { actor: SYSTEM, module: "core", action: "test.rolled_back", reason: marker });
     });
-    const after = await verifyAuditChain(1);
-    expect(after.lastSeq).toBe(before.lastSeq);
-    expect(after.ok).toBe(true);
+    const found = await dbClient.db.execute(sql`SELECT 1 FROM core.audit_events WHERE reason = ${marker}`);
+    expect(found.length).toBe(0);
+    expect((await verifyAuditChain(1)).ok).toBe(true);
   });
 });
 
