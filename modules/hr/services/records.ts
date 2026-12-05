@@ -11,6 +11,7 @@
  *    who says how they checked it; pay goes there after the cooling-off period
  *  · restricted values are stored encrypted and never written to the audit log
  */
+import { randomUUID } from "crypto";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { AuditEvents } from "@/modules/core/db/schema";
 import dbClient from "@/configs/db";
@@ -95,13 +96,13 @@ export async function viewerFor(constituentId: string, legacyRoles: string[] = [
   return { ...v, staff };
 }
 
-function needStaff(v: Viewer) {
+export function needStaff(v: Viewer) {
   if (!v.staff) throw new ApiError("YPF People is for YPF staff. Ask HR to add you.", 403, "NOT_STAFF");
 }
-function needManage(v: Viewer) {
+export function needManage(v: Viewer) {
   if (!v.manage) throw new ApiError("Only HR can change staff records", 403, "FORBIDDEN");
 }
-function needPin(auth: SessionAuthState, why = "Enter your approval PIN to continue.") {
+export function needPin(auth: SessionAuthState, why = "Enter your approval PIN to continue.") {
   if (!hasFreshApproval(auth)) throw new ApiError(why, 403, "PIN_REQUIRED");
 }
 
@@ -430,7 +431,19 @@ async function toView(e: EmployeeRow, l: Lookups, v: Viewer) {
 }
 export type EmployeeView = Awaited<ReturnType<typeof toView>>;
 
+/** Display names for logins (requesters, deciders). */
+export async function namesOf(ids: (string | null | undefined)[]) {
+  const want = [...new Set(ids.filter((x): x is string => !!x))];
+  if (!want.length) return new Map<string, string>();
+  const rows = await dbClient.db
+    .select({ id: Constituents.id, first: Constituents.firstName, last: Constituents.lastName, preferred: Constituents.preferredName })
+    .from(Constituents)
+    .where(inArray(Constituents.id, want));
+  return new Map(rows.map((c) => [c.id, `${c.preferred || c.first} ${c.last}`.trim()]));
+}
+
 async function jobChangeViews(rows: (typeof JobChanges.$inferSelect)[], v: Viewer) {
+  const names = await namesOf(rows.flatMap((j) => [j.requestedBy, j.decidedBy]));
   return Promise.all(
     rows.map(async (j) => {
       const showPay = v.pay || j.employeeId === v.employeeId;
@@ -454,10 +467,13 @@ async function jobChangeViews(rows: (typeof JobChanges.$inferSelect)[], v: Viewe
         effectiveDate: j.effectiveDate,
         reason: j.reason,
         requestedBy: j.requestedBy,
+        requestedByName: names.get(j.requestedBy) ?? null,
         requestedAt: j.requestedAt.toISOString(),
         status: j.status as "PENDING" | "APPROVED" | "REJECTED",
         decidedBy: j.decidedBy,
+        decidedByName: j.decidedBy ? (names.get(j.decidedBy) ?? null) : null,
         decidedAt: j.decidedAt?.toISOString() ?? null,
+        comment: j.comment,
       };
     }),
   );
@@ -949,7 +965,8 @@ export async function hrAuditLog(v: Viewer, limit = 500) {
       return {
         id: e.id,
         at: e.occurredAt.toISOString(),
-        actor: e.actorId ? (names.get(e.actorId) ?? e.actorLabel ?? "Someone") : (e.actorLabel ?? "System"),
+        actor: e.actorId ?? "system",
+        actorName: e.actorId ? (names.get(e.actorId) ?? e.actorLabel ?? "Someone") : (e.actorLabel ?? "System"),
         action: e.action,
         target: who ?? `${LABEL[e.resourceType ?? ""] ?? e.resourceType ?? ""}${e.resourceType === "hr_settings" ? `: ${e.resourceId}` : ""}`,
         detail: detail || null,
@@ -958,4 +975,200 @@ export async function hrAuditLog(v: Viewer, limit = 500) {
       };
     }),
   };
+}
+
+// ─── Staff import (CSV) ─────────────────────────────────────────────────────
+
+/** One row of the staff list as HR has it (column names in the People import screen). */
+export type ImportRow = {
+  name: string;
+  title: string;
+  email: string;
+  phone?: string;
+  department: string;
+  position?: string;
+  /** Their manager's email (someone in this file or already on the staff list). */
+  managerEmail?: string;
+  contract: string;
+  startDate: string;
+  contractEnd?: string;
+  probationEnd?: string;
+  location?: string;
+  dob?: string;
+  ghanaCard?: string;
+  ssnitNo?: string;
+  tin?: string;
+  basic?: string;
+};
+
+const CONTRACT_WORDS: Record<string, EmployeeInput["contractType"]> = {
+  permanent: "PERMANENT",
+  "fixed-term": "FIXED",
+  "fixed term": "FIXED",
+  fixed: "FIXED",
+  contract: "FIXED",
+  intern: "INTERN",
+  internship: "INTERN",
+  nss: "NSS",
+  "national service": "NSS",
+  consultant: "CONSULTANT",
+};
+
+/** YYYY-MM-DD or DD/MM/YYYY (how Ghana writes dates) → YYYY-MM-DD. */
+function importDate(raw: string | undefined): string | null | undefined {
+  const s = raw?.trim();
+  if (!s) return undefined;
+  if (DATE.test(s)) return s;
+  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s);
+  if (!m) return null;
+  const iso = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  return Number.isNaN(Date.parse(`${iso}T00:00:00Z`)) ? null : iso;
+}
+
+export type ImportResult = {
+  rows: { row: number; name: string; email: string; errors: string[]; notes: string[] }[];
+  ok: boolean;
+  newDepartments: string[];
+  created?: number;
+};
+
+/**
+ * Checks the whole file and, when `commit` is set and every row is fine, adds
+ * everyone in one go (nothing is added if any row has a problem). Departments
+ * that don't exist yet are created. Pay needs someone who sees pay, and the PIN.
+ */
+export async function importEmployees(v: Viewer, rows: ImportRow[], commit: boolean, actor: Actor, auth: SessionAuthState, request?: RequestContext): Promise<ImportResult> {
+  needManage(v);
+  if (!rows.length) throw new ApiError("The file has no rows", 422);
+  if (rows.length > 500) throw new ApiError("Import up to 500 people at a time", 422);
+  const hasPay = rows.some((r) => r.basic?.trim());
+  if (hasPay && !v.pay) throw new ApiError("Remove the basic salary column, or ask the HR Manager to import: only someone who can see pay sets it", 403, "FORBIDDEN");
+
+  const [depts, positions, staff, logins] = await Promise.all([
+    dbClient.db.select({ id: Departments.id, name: Departments.name }).from(Departments),
+    dbClient.db.select({ id: Positions.id, title: Positions.title, departmentId: Positions.departmentId, status: Positions.status }).from(Positions),
+    dbClient.db.select({ id: Employees.id, email: Employees.email, constituentId: Employees.constituentId }).from(Employees),
+    dbClient.db
+      .select({ id: Constituents.id, email: sql<string>`lower(${Constituents.email})` })
+      .from(Constituents)
+      .where(inArray(sql`lower(${Constituents.email})`, rows.map((r) => r.email?.trim().toLowerCase() ?? ""))),
+  ]);
+  const deptByName = new Map(depts.map((d) => [d.name.toLowerCase(), d.id]));
+  const loginByEmail = new Map(logins.map((l) => [l.email, l.id]));
+  const staffEmails = new Map(staff.map((s) => [s.email.toLowerCase(), s.id]));
+  const linked = new Set(staff.map((s) => s.constituentId).filter(Boolean));
+  const fileEmails = new Map<string, number>();
+  const newDepartments = new Set<string>();
+  const usedPositions = new Set<string>();
+
+  const checked = rows.map((r, i) => {
+    const errors: string[] = [];
+    const notes: string[] = [];
+    const name = r.name?.trim() ?? "";
+    const email = r.email?.trim().toLowerCase() ?? "";
+    if (name.length < 3) errors.push("Full name is missing");
+    if (!r.title?.trim()) errors.push("Job title is missing");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Check the email address");
+    else if (fileEmails.has(email)) errors.push(`Same email as row ${fileEmails.get(email)! + 2}`);
+    else if (staffEmails.has(email)) errors.push("Already on the staff list");
+    fileEmails.set(email, i);
+    const login = loginByEmail.get(email);
+    if (login && linked.has(login)) errors.push("This YPF login already has a staff record");
+    notes.push(login ? "Linked to their YPF login" : "No YPF login yet; links when they sign up with this email");
+    if (r.phone?.trim() && !PHONE.test(r.phone.trim())) errors.push("Check the phone number");
+    const dept = r.department?.trim() ?? "";
+    if (!dept) errors.push("Department is missing");
+    else if (!deptByName.has(dept.toLowerCase())) newDepartments.add(dept);
+    const contractType = CONTRACT_WORDS[r.contract?.trim().toLowerCase() ?? ""];
+    if (!contractType) errors.push(`Contract "${r.contract ?? ""}" isn't one of: permanent, fixed-term, intern, national service, consultant`);
+    const hireDate = importDate(r.startDate);
+    if (!hireDate) errors.push("Start date is missing or not a date (use YYYY-MM-DD or DD/MM/YYYY)");
+    const contractEnd = importDate(r.contractEnd);
+    const probationEnd = importDate(r.probationEnd);
+    const dob = importDate(r.dob);
+    if (contractEnd === null) errors.push("Contract end isn't a date");
+    if (probationEnd === null) errors.push("Probation end isn't a date");
+    if (dob === null) errors.push("Date of birth isn't a date");
+    if (contractType === "FIXED" && !contractEnd) errors.push("A fixed-term contract needs an end date");
+    if (r.ghanaCard?.trim() && !/^GHA-\d{9}-\d$/i.test(r.ghanaCard.trim())) errors.push("A Ghana Card number looks like GHA-123456789-0");
+    if (r.basic?.trim() && !MONEY.test(r.basic.trim().replace(/,/g, ""))) errors.push("Check the basic salary (e.g. 3500.00)");
+    let positionId: string | null = null;
+    if (r.position?.trim()) {
+      const deptId = deptByName.get(dept.toLowerCase());
+      const match = positions.find((p) => p.title.toLowerCase() === r.position!.trim().toLowerCase() && p.status === "VACANT" && !usedPositions.has(p.id) && (!deptId || p.departmentId === deptId));
+      if (match) { positionId = match.id; usedPositions.add(match.id); }
+      else notes.push(`No vacant "${r.position.trim()}" position; added without a position`);
+    }
+    return { row: i, name, email, errors, notes, r, login, contractType, hireDate, contractEnd, probationEnd, dob, positionId };
+  });
+  // Managers: someone in this file or already on the staff list.
+  for (const c of checked) {
+    const m = c.r.managerEmail?.trim().toLowerCase();
+    if (!m) continue;
+    if (m === c.email) c.errors.push("Someone can't be their own manager");
+    else if (!fileEmails.has(m) && !staffEmails.has(m)) c.errors.push(`Manager ${m} isn't in this file or on the staff list`);
+  }
+
+  const ok = checked.every((c) => !c.errors.length);
+  const result: ImportResult = {
+    rows: checked.map((c) => ({ row: c.row + 2, name: c.name, email: c.email, errors: c.errors, notes: c.notes })),
+    ok,
+    newDepartments: [...newDepartments],
+  };
+  if (!commit) return result;
+  if (!ok) throw new ApiError("Fix the rows with problems first; nothing was added", 422, "IMPORT_INVALID");
+  if (hasPay) needPin(auth, "Enter your approval PIN to import pay.");
+
+  await dbClient.db.transaction(async (tx) => {
+    for (const name of newDepartments) {
+      const [d] = await tx.insert(Departments).values({ name }).returning();
+      deptByName.set(name.toLowerCase(), d.id);
+      await recordAuditEvent(tx, { actor, module: "hr", action: "department.created", resource: { type: "hr_department", id: d.id }, after: { name }, metadata: { via: "import" }, request });
+    }
+    const idByEmail = new Map(staffEmails);
+    for (const c of checked) {
+      const { number } = await nextDocumentNumber(tx, { docType: "EMP", scope: "GH", width: 4 });
+      const personal = c.dob || c.r.ghanaCard || c.r.ssnitNo || c.r.tin ? checkPersonal({ dob: c.dob ?? undefined, ghanaCard: c.r.ghanaCard, ssnitNo: c.r.ssnitNo, tin: c.r.tin }) : null;
+      const basic = c.r.basic?.trim().replace(/,/g, "");
+      const [row] = await tx
+        .insert(Employees)
+        .values({
+          employeeNo: number,
+          constituentId: c.login ?? null,
+          name: c.name,
+          title: c.r.title.trim(),
+          email: c.email,
+          phone: c.r.phone?.trim() ?? "",
+          location: c.r.location?.trim() || "Accra",
+          departmentId: deptByName.get(c.r.department.trim().toLowerCase())!,
+          positionId: c.positionId,
+          status: c.hireDate! > new Date().toISOString().slice(0, 10) ? "PRE_HIRE" : "ACTIVE",
+          contractType: c.contractType!,
+          hireDate: c.hireDate!,
+          contractEnd: c.contractEnd ?? null,
+          probationEnd: c.probationEnd ?? null,
+          payGroup: c.contractType === "INTERN" || c.contractType === "NSS" ? "INTERN_NSS" : "STAFF",
+          emergencyContact: { name: "", relation: "", phone: "" },
+          personalEnc: personal ? await seal(personal, CTX.personal) : null,
+          payEnc: basic ? await seal({ basic: money(basic), allowances: [] } satisfies Pay, CTX.pay) : null,
+          createdBy: v.constituentId,
+        })
+        .returning({ id: Employees.id });
+      idByEmail.set(c.email, row.id);
+      if (c.positionId) await tx.update(Positions).set({ status: "FILLED", updatedAt: new Date() }).where(eq(Positions.id, c.positionId));
+    }
+    for (const c of checked) {
+      const m = c.r.managerEmail?.trim().toLowerCase();
+      if (m) await tx.update(Employees).set({ managerId: idByEmail.get(m)! }).where(eq(Employees.id, idByEmail.get(c.email)!));
+    }
+    await recordAuditEvent(tx, {
+      actor,
+      module: "hr",
+      action: "employee.imported",
+      resource: { type: "hr_import", id: randomUUID() },
+      metadata: { count: checked.length, newDepartments: [...newDepartments], linkedLogins: checked.filter((c) => c.login).length, paySet: hasPay },
+      request,
+    });
+  });
+  return { ...result, created: checked.length };
 }

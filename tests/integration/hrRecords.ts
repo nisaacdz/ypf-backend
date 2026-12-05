@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "crypto";
 import request from "supertest";
-import { eq, inArray, or } from "drizzle-orm";
+import { eq, inArray, like, or } from "drizzle-orm";
 import server from "@/configs/server";
 import dbClient from "@/configs/db";
 import schema from "@/db/schema";
@@ -19,6 +19,7 @@ import { createSession, markMfaVerified } from "@/modules/core/identity/sessions
 import { HrRoles } from "@/modules/hr/policies";
 import { BankChanges, Departments, Employees, Grades, JobChanges, Positions } from "@/modules/hr/db/schema";
 import * as R from "@/modules/hr/services/records";
+import { listPeopleNotifications, markPeopleNotificationsRead } from "@/modules/hr/services/notifications";
 
 const tag = randomUUID().slice(0, 8);
 const pin = (): SessionAuthState => ({ sessionId: "s", aal: 2, mfaVerifiedAt: new Date(), approvalPinAt: new Date() });
@@ -69,7 +70,9 @@ describe("People staff records", () => {
   });
 
   afterAll(async () => {
-    const emps = (await dbClient.db.select({ id: Employees.id }).from(Employees).where(inArray(Employees.constituentId, made))).map((e) => e.id);
+    const emps = (
+      await dbClient.db.select({ id: Employees.id }).from(Employees).where(or(inArray(Employees.constituentId, made), like(Employees.email, `%-${tag}@import.test`)))
+    ).map((e) => e.id);
     if (emps.length) {
       await dbClient.db.delete(BankChanges).where(inArray(BankChanges.employeeId, emps));
       await dbClient.db.delete(JobChanges).where(inArray(JobChanges.employeeId, emps));
@@ -78,6 +81,7 @@ describe("People staff records", () => {
     }
     if (pos) await dbClient.db.delete(Positions).where(eq(Positions.id, pos));
     if (dept) await dbClient.db.delete(Departments).where(eq(Departments.id, dept));
+    await dbClient.db.delete(Departments).where(eq(Departments.name, `Imported ${tag}`));
     await dbClient.db.delete(Grades).where(or(eq(Grades.id, g3 ?? randomUUID()), eq(Grades.id, g4 ?? randomUUID())));
     await dbClient.db.delete(RoleAssignments).where(inArray(RoleAssignments.constituentId, made));
     await dbClient.db.delete(schema.Constituents).where(inArray(schema.Constituents.id, made));
@@ -233,5 +237,59 @@ describe("People staff records", () => {
     expect(who.body.data).toMatchObject({ employeeId: kofiEmp, reports: 1, can: { staff: true, manage: false } });
     await request(server).get("/api/v1/hr/employees").set("Cookie", await cookieFor(outsider)).expect(403);
     await request(server).get("/api/v1/hr/bank-changes").set("Cookie", await cookieFor(kofi)).expect(403);
+  });
+
+  it("job history and the audit log carry real names", async () => {
+    const e = await R.getEmployee(await v(ama), amaEmp, ama.actor);
+    const promo = e.history.find((h) => h.status === "APPROVED")!;
+    expect(promo).toMatchObject({ requestedByName: kofi.name, decidedByName: manager.name });
+    const log = await R.hrAuditLog(await v(manager));
+    expect(log.events.find((x) => x.actor === manager.id)?.actorName).toBe(manager.name);
+  });
+
+  it("notifications: what's waiting for you and decisions about you, read once marked", async () => {
+    const amaNotes = await listPeopleNotifications(await v(ama));
+    expect(amaNotes.map((n) => n.title)).toEqual(expect.arrayContaining(["Your promotion was approved", "Your salary account change was approved"]));
+    expect(JSON.stringify(amaNotes)).not.toContain("6000");
+    const kofiNotes = await listPeopleNotifications(await v(kofi));
+    expect(kofiNotes.some((n) => n.title === `Job change approved: ${ama.name}`)).toBe(true);
+    expect(kofiNotes.some((n) => n.title === "Your salary account change was rejected")).toBe(true);
+    // The manager's own renewal proposal is not "waiting for them".
+    expect((await listPeopleNotifications(await v(manager))).some((n) => n.id.endsWith(":wait") && n.title.includes(kofi.name))).toBe(false);
+    await markPeopleNotificationsRead(await v(ama));
+    expect((await listPeopleNotifications(await v(ama))).every((n) => n.read)).toBe(true);
+    const http = await request(server).get("/api/v1/hr/notifications").set("Cookie", await cookieFor(ama)).expect(200);
+    expect(http.body.data.length).toBe(amaNotes.length);
+  });
+
+  it("imports a staff list: checks every row, then adds all of it or nothing", async () => {
+    const newbie = await person("Newbie");
+    const lead = `lead-${tag}@import.test`;
+    const good = [
+      { name: "Akua Import Lead", title: "Research Lead", email: lead, department: `Imported ${tag}`, contract: "Permanent", startDate: "03/02/2025", ghanaCard: "GHA-987654321-1" },
+      { name: newbie.name, title: "Research Officer", email: newbie.email, department: `Imported ${tag}`, contract: "fixed-term", startDate: "2026-01-12", contractEnd: "2027-01-11", managerEmail: lead, basic: "3,200.00" },
+    ];
+    const bad = [...good, { name: "X", title: "", email: lead, department: "", contract: "casual", startDate: "soon", managerEmail: "nobody@nowhere.test" }];
+    const preview = await R.importEmployees(await v(manager), bad, false, manager.actor, pin());
+    expect(preview.ok).toBe(false);
+    expect(preview.newDepartments).toEqual([`Imported ${tag}`]);
+    expect(preview.rows[2].errors.join(" ")).toMatch(/Full name.*Job title.*row 2.*Department.*Contract.*Start date.*Manager/);
+    expect(preview.rows[1].notes[0]).toBe("Linked to their YPF login");
+    await expect(R.importEmployees(await v(manager), bad, true, manager.actor, pin())).rejects.toMatchObject({ code: "IMPORT_INVALID" });
+    await expect(R.importEmployees(await v(officer), good, false, officer.actor, pin())).rejects.toMatchObject({ statusCode: 403 });
+    await expect(R.importEmployees(await v(manager), good, true, manager.actor, noPin())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+    expect(await dbClient.db.select().from(Employees).where(like(Employees.email, `%-${tag}@import.test`))).toHaveLength(0);
+
+    const done = await R.importEmployees(await v(manager), good, true, manager.actor, pin());
+    expect(done.created).toBe(2);
+    const added = (await R.listEmployees(await v(manager))).filter((e) => e.departmentName === `Imported ${tag}`);
+    const leadRow = added.find((e) => e.email === lead)!;
+    const newRow = added.find((e) => e.email === newbie.email)!;
+    expect(leadRow).toMatchObject({ hireDate: "2025-02-03", constituentId: null, personal: { ghanaCard: "GHA-987654321-1" } });
+    expect(newRow).toMatchObject({ constituentId: newbie.id, managerId: leadRow.id, contractType: "FIXED", contractEnd: "2027-01-11" });
+    expect(newRow.pay?.basic).toBe("3200.00");
+    // Running it again finds everyone already there.
+    const again = await R.importEmployees(await v(manager), good, false, manager.actor, pin());
+    expect(again.rows.every((r) => r.errors.includes("Already on the staff list"))).toBe(true);
   });
 });
