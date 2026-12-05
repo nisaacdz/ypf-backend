@@ -60,7 +60,7 @@ describe("settings, audit, notifications", () => {
     expect(s.claims).toEqual({ receiptRequiredAbove: "50.00", maxAgeDays: 90, financeReviewAbove: "2000.00" });
     expect(s.advances).toEqual({ defaultDays: 14, maxDays: 60, graceDays: 3 });
 
-    await expect(updateOrgSettings(entity.id, "claims", { ...s.claims, receiptRequiredAbove: "100.00" }, "Fewer receipts", director.actor, stale())).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(updateOrgSettings(entity.id, "claims", { ...s.claims, receiptRequiredAbove: "100.00" }, "Fewer receipts", director.actor, stale())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
     await expect(updateOrgSettings(entity.id, "claims", { ...s.claims, receiptRequiredAbove: "100.00" }, "x", director.actor, fresh())).rejects.toMatchObject({ statusCode: 422 });
     await expect(updateOrgSettings(entity.id, "claims", s.claims, "Nothing really", director.actor, fresh())).rejects.toMatchObject({ statusCode: 409 });
     const after = await updateOrgSettings(entity.id, "claims", { ...s.claims, receiptRequiredAbove: "100" }, "Fewer receipts for small things", director.actor, fresh());

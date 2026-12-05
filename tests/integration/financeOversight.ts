@@ -38,7 +38,7 @@ describe("oversight", () => {
     await updateOrgSettings(entity.id, "claims", { ...s.claims, maxAgeDays: 60 }, "Receipts go missing after two months", director.actor, fresh());
 
     const item = (await oversightItems(entity.id)).find((i) => i.actor === director.id && i.action === "ledger.setting_changed");
-    expect(item).toMatchObject({ title: "Policy changed: expense claim rules", category: "controls", risk: "high", status: "TO_REVIEW", reason: "Receipts go missing after two months" });
+    expect(item).toMatchObject({ title: "Policy changed: expense claim rules", category: "controls", risk: "high", status: "TO_REVIEW", reason: "Receipts go missing after two months", href: "/settings" });
 
     await expect(queryItem(entity.id, item!.id, "why", board.actor)).rejects.toMatchObject({ statusCode: 422 });
     await queryItem(entity.id, item!.id, "Was this agreed by the board?", board.actor);
@@ -67,5 +67,20 @@ describe("oversight", () => {
     expect(s).toMatchObject({ cash: "0.00", owed: "0.00", payoutsFrozen: false, auditChainIntact: true, lastReconciliation: [] });
     expect(typeof s.waitingApproval).toBe("number");
     expect(typeof s.toReview).toBe("number");
+  });
+});
+
+describe("oversight links", () => {
+  it("each kind of record opens its Finance page", async () => {
+    const { linkFor } = await import("@/modules/finance/services/oversight");
+    const id = "0e489137-ec63-4bc2-b3ac-8cf02c4d9860";
+    const ev = (resourceType: string, action = "x.y", resourceId = id) => ({ resourceType, resourceId, action }) as Parameters<typeof linkFor>[0];
+    expect(linkFor(ev("payment_batch", "payment_batch.released"), undefined, null)).toBe(`/payments/batches/${id}`);
+    expect(linkFor(ev("journal_entry", "journal.reversed"), undefined, null)).toBe(`/ledger/journals/${id}`);
+    expect(linkFor(ev("vendor_payment_method", "vendor.payment_details_approved"), undefined, id)).toBe(`/suppliers?open=${id}`);
+    expect(linkFor(ev("workflow_instance", "workflow.approved"), { docType: "finance.expense_claim", resourceId: id }, null)).toBe(`/claims/${id}`);
+    expect(linkFor(ev("fiscal_period", "period.hard_closed"), undefined, null)).toBe("/ledger/periods");
+    expect(linkFor(ev("role_assignment", "role.assigned"), undefined, null)).toBe("/settings?tab=people");
+    expect(linkFor(ev("something_new"), undefined, null)).toBeNull();
   });
 });

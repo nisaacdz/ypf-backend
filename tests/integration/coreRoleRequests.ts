@@ -212,7 +212,8 @@ describe("role visibility over HTTP", () => {
     expect(held.body.data[0]).toMatchObject({ role: HrRoles.ACCESS_ADMIN, person: { name: "Roles http-admin" }, grantedByName: "Roles http-super" });
 
     // Person search is for role managers only, and treats % and _ literally.
-    const found = await request(server).get("/api/v1/core/people/search?q=http-plain").set("Cookie", adminCookie).expect(200);
+    // Search by the unique email: earlier runs leave other "http-plain" people behind.
+    const found = await request(server).get(`/api/v1/core/people/search?q=${encodeURIComponent(plain.email!)}`).set("Cookie", adminCookie).expect(200);
     expect(found.body.data.map((p: { id: string }) => p.id)).toContain(plain.id);
     const literal = await request(server).get("/api/v1/core/people/search?q=%25%25").set("Cookie", adminCookie).expect(200);
     expect(literal.body.data).toEqual([]);

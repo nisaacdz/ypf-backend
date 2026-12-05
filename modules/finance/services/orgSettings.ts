@@ -12,10 +12,10 @@
  * Changes: Finance Director, step-up, a reason; each changed setting is
  * audited with before and after.
  */
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, count, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
-import { hasFreshStepUp, verifyAuditChain, type Actor, type SessionAuthState } from "@/modules/core/public";
+import { hasFreshApproval, verifyAuditChain, type Actor, type SessionAuthState } from "@/modules/core/public";
 import { AuditEvents } from "@/modules/core/db/schema";
 import { Constituents } from "@/db/schema/core";
 import { DEFAULT_CLAIM_POLICY, type ClaimPolicySettings } from "../domain/claimPolicy";
@@ -105,7 +105,7 @@ const bool = (v: unknown) => {
 export async function updateOrgSettings(entityId: string, section: Section, values: Record<string, unknown>, reason: string, actor: Actor, auth: SessionAuthState) {
   const why = reason.trim();
   if (why.length < 5) throw new ApiError("Give a reason for the change (it goes in the audit log)", 422);
-  if (!hasFreshStepUp(auth)) throw new ApiError("Confirm with your authenticator to change settings", 403, "STEP_UP_REQUIRED");
+  if (!hasFreshApproval(auth)) throw new ApiError("Enter your approval PIN to change settings", 403, "PIN_REQUIRED");
   const before = (await getOrgSettings(entityId))[section] as Record<string, unknown>;
   const changed = Object.keys(before).filter((k) => k in values && JSON.stringify(before[k]) !== JSON.stringify(values[k]));
   if (!changed.length) throw new ApiError("Nothing changed", 409);
@@ -178,14 +178,43 @@ const describe = (e: typeof AuditEvents.$inferSelect): string | null => {
 };
 
 /** Finance's audit events, newest first, and whether the whole chain still checks out. */
-export async function financeAuditLog(params: { limit?: number; beforeSeq?: number }) {
-  const limit = Math.min(Math.max(params.limit ?? 200, 1), 500);
-  const rows = await dbClient.db
-    .select()
-    .from(AuditEvents)
-    .where(and(eq(AuditEvents.module, "finance"), params.beforeSeq ? lt(AuditEvents.seq, params.beforeSeq) : undefined))
-    .orderBy(desc(AuditEvents.seq))
-    .limit(limit);
+/**
+ * Finance's audit log, newest first. Either a page at a time (`page`, with
+ * optional `from`/`to` days, both included, UTC — Ghana time — and a search
+ * `q` across the action, who, what and why), or the older cursor style
+ * (`limit` + `beforeSeq`).
+ */
+export async function financeAuditLog(params: { limit?: number; beforeSeq?: number; page?: number; pageSize?: number; from?: string; to?: string; q?: string }) {
+  const paged = params.page !== undefined;
+  const limit = paged ? Math.min(Math.max(params.pageSize ?? 20, 1), 500) : Math.min(Math.max(params.limit ?? 200, 1), 500);
+  const page = Math.max(params.page ?? 1, 1);
+  const filters: SQL[] = [eq(AuditEvents.module, "finance")];
+  if (params.beforeSeq) filters.push(lt(AuditEvents.seq, params.beforeSeq));
+  if (params.from) filters.push(gte(AuditEvents.occurredAt, new Date(`${params.from}T00:00:00Z`)));
+  if (params.to) {
+    const end = new Date(`${params.to}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() + 1);
+    filters.push(lt(AuditEvents.occurredAt, end));
+  }
+  const q = params.q?.trim();
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    filters.push(
+      or(
+        ilike(AuditEvents.action, like),
+        ilike(AuditEvents.actorLabel, like),
+        ilike(AuditEvents.resourceType, like),
+        ilike(AuditEvents.resourceId, like),
+        ilike(AuditEvents.reason, like),
+        inArray(AuditEvents.actorId, dbClient.db.select({ id: Constituents.id }).from(Constituents).where(ilike(sql`${Constituents.firstName} || ' ' || ${Constituents.lastName}`, like))),
+      )!,
+    );
+  }
+  const where = and(...filters);
+  const [rows, totalRows] = await Promise.all([
+    dbClient.db.select().from(AuditEvents).where(where).orderBy(desc(AuditEvents.seq)).limit(limit).offset(paged ? (page - 1) * limit : 0),
+    paged ? dbClient.db.select({ n: count() }).from(AuditEvents).where(where) : Promise.resolve(null),
+  ]);
   const actorIds = [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))];
   const names = actorIds.length
     ? new Map((await dbClient.db.select({ id: Constituents.id, first: Constituents.firstName, last: Constituents.lastName }).from(Constituents).where(inArray(Constituents.id, actorIds))).map((c) => [c.id, `${c.first} ${c.last}`]))
@@ -206,5 +235,6 @@ export async function financeAuditLog(params: { limit?: number; beforeSeq?: numb
     })),
     intact: chain.ok,
     nextBeforeSeq: rows.length === limit ? rows[rows.length - 1].seq : null,
+    ...(totalRows ? { total: Number(totalRows[0].n), page, pageSize: limit } : {}),
   };
 }

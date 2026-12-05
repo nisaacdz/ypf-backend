@@ -47,8 +47,21 @@ workspaceRouter.put(
 workspaceRouter.get(
   "/audit",
   need(P.AUDIT_READ),
-  validateQuery(z.object({ entity: z.string().optional(), limit: z.coerce.number().int().min(1).max(500).optional(), beforeSeq: z.coerce.number().int().positive().optional() })),
-  wrap(async (req, res) => ok(res, await financeAuditLog(req.Query as { limit?: number; beforeSeq?: number }))),
+  validateQuery(
+    z
+      .object({
+        entity: z.string().optional(),
+        limit: z.coerce.number().int().min(1).max(500).optional(),
+        beforeSeq: z.coerce.number().int().positive().optional(),
+        page: z.coerce.number().int().min(1).optional(),
+        pageSize: z.coerce.number().int().min(1).max(500).optional(),
+        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(),
+        to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(),
+        q: z.string().max(100).optional(),
+      })
+      .refine((v) => !v.from || !v.to || v.from <= v.to, { message: "The start date must be on or before the end date", path: ["to"] }),
+  ),
+  wrap(async (req, res) => ok(res, await financeAuditLog(req.Query as Parameters<typeof financeAuditLog>[0]))),
 );
 
 workspaceRouter.get(

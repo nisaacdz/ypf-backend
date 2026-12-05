@@ -9,8 +9,10 @@ import {
   boolean,
   index,
   jsonb,
+  check,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   Chapters,
   Committees,
@@ -154,6 +156,42 @@ export const DuesPolicies = finance.table("dues_policies", {
     onDelete: "set null",
   }),
 });
+
+/**
+ * A change to the monthly dues amount waiting for the UMS super admin.
+ * Finance proposes (with a reason); the super admin approves, which ends the
+ * active policy and starts the new one, or declines. At most one is waiting
+ * at a time, and nobody decides their own request.
+ */
+export const DuesPolicyRequests = finance.table(
+  "dues_policy_requests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+    currency: varchar("currency", { length: 3 }).notNull(),
+    /** The amount in force when this was asked, for the approver's comparison. */
+    previousAmount: decimal("previous_amount", { precision: 10, scale: 2 }),
+    previousCurrency: varchar("previous_currency", { length: 3 }),
+    reason: text("reason").notNull(),
+    /** PENDING → APPROVED | DECLINED | CANCELLED */
+    status: text("status").notNull().default("PENDING"),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "restrict" }),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
+    decidedBy: uuid("decided_by").references(() => Constituents.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionComment: text("decision_comment"),
+    /** For an approved request: the policy it started. */
+    resultPolicyId: uuid("result_policy_id").references(() => DuesPolicies.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    check("dues_policy_requests_status_check", sql`${t.status} IN ('PENDING', 'APPROVED', 'DECLINED', 'CANCELLED')`),
+    check("dues_policy_requests_no_self_decision", sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.requestedBy}`),
+    uniqueIndex("dues_policy_requests_one_pending").on(t.status).where(sql`status = 'PENDING'`),
+    index("dues_policy_requests_requested_idx").on(t.requestedAt),
+  ],
+);
 
 /**
  * Dues reminders generated when a month is about to end and a user hasn't

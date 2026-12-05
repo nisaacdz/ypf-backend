@@ -181,6 +181,13 @@ export async function listAudit(
   return { success: true, data };
 }
 
+export async function searchAudit(
+  query: { page?: number; pageSize?: number; from?: string; to?: string; q?: string },
+): Promise<ApiResponse<systemService.AuditPage>> {
+  const data = await systemService.searchAuditLog(query);
+  return { success: true, data };
+}
+
 export async function surface(): Promise<
   ApiResponse<systemService.ServiceSurface>
 > {

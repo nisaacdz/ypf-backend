@@ -16,7 +16,7 @@ import schema from "@/db/schema";
 import { encodeData } from "@/shared/utils/jwt";
 import { systemActor, type Actor } from "@/modules/core/public";
 import { RoleAssignments } from "@/modules/core/db/schema";
-import { createSession, markMfaVerified } from "@/modules/core/identity/sessions";
+import { createSession, markApprovalPinEntered, markMfaVerified } from "@/modules/core/identity/sessions";
 import { activatePolicy, createPolicyDraft } from "@/modules/core/workflow/policies";
 import { DEFAULT_BILL_POLICY, DEFAULT_PAYMENT_VOUCHER_POLICY, FinanceRoles, FinanceWorkflows } from "@/modules/finance/public";
 import { Accounts, BudgetLines, Budgets, FiscalYears, Funds, Payments, TaxCodes, VendorPaymentMethods } from "@/modules/finance/db/schema";
@@ -203,7 +203,7 @@ describe("supplier payments", () => {
 
     await expect(releaseBatch(batchA, accountant.actor, fresh())).rejects.toMatchObject({ code: "SOD_SELF_APPROVAL" });
     await expect(releaseBatch(batchA, fd.actor, fresh())).rejects.toMatchObject({ code: "SOD_SELF_APPROVAL" }); // approved the voucher
-    await expect(releaseBatch(batchA, treasurerA.actor, stale())).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(releaseBatch(batchA, treasurerA.actor, stale())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
 
     // Payments are fixed once created; the database refuses edits and deletes.
     const [p] = await paymentsOf(batchA);
@@ -342,11 +342,15 @@ describe("supplier payments", () => {
   });
 
   it("serves batches over HTTP; treasurers can freeze, only the Finance Director can unfreeze", async () => {
+    const sessionOf = new Map<string, string>(); // cookie → session id
     const cookieFor = async (p: Awaited<ReturnType<typeof person>>) => {
       const s = await createSession({ constituentId: p.id, userId: randomUUID() });
       await dbClient.db.transaction((t) => markMfaVerified(t, s.id, "TOTP"));
-      return `access_token=${encodeData({ id: randomUUID(), constituentId: p.id, email: p.email, fullName: "P", roles: [], profiles: ["MEMBER"], sid: s.id }, { expiresIn: "1h" })}`;
+      const cookie = `access_token=${encodeData({ id: randomUUID(), constituentId: p.id, email: p.email, fullName: "P", roles: [], profiles: ["MEMBER"], sid: s.id }, { expiresIn: "1h" })}`;
+      sessionOf.set(cookie, s.id);
+      return cookie;
     };
+    const sidOf = (cookie: string) => sessionOf.get(cookie)!;
     const t = await cookieFor(treasurerA);
     const list = await request(server).get(`/api/v1/finance/payment-batches?entity=${code}`).set("Cookie", t).expect(200);
     expect(list.body.data.length).toBeGreaterThan(0);
@@ -354,9 +358,15 @@ describe("supplier payments", () => {
     expect(one.body.data.payments[0]).toMatchObject({ status: "SUCCESS", amount: "370.00" });
     expect(JSON.stringify(one.body)).not.toMatch(/batchHash|numberEnc/);
 
+    // Freezing moves no money but is guarded like it: the approval PIN, entered once per action.
+    const asked = await request(server).post(`/api/v1/finance/payouts/freeze?entity=${code}`).set("Cookie", t).send({ reason: "Testing the emergency stop" }).expect(403);
+    expect(JSON.stringify(asked.body)).toContain("PIN_REQUIRED");
+    await markApprovalPinEntered(dbClient.db, sidOf(t));
     await request(server).post(`/api/v1/finance/payouts/freeze?entity=${code}`).set("Cookie", t).send({ reason: "Testing the emergency stop" }).expect(200);
+    await markApprovalPinEntered(dbClient.db, sidOf(t));
     await request(server).post(`/api/v1/finance/payouts/unfreeze?entity=${code}`).set("Cookie", t).send({ reason: "Treasurer can't" }).expect(403);
     const f = await cookieFor(fd);
+    await markApprovalPinEntered(dbClient.db, sidOf(f));
     await request(server).post(`/api/v1/finance/payouts/unfreeze?entity=${code}`).set("Cookie", f).send({ reason: "All clear after review" }).expect(200);
     const status = await request(server).get(`/api/v1/finance/payouts/status?entity=${code}`).set("Cookie", t).expect(200);
     expect(status.body.data.frozen).toBeNull();

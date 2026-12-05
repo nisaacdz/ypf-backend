@@ -10,6 +10,7 @@ import {
   unique,
   integer,
   customType,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { Committees, Constituents, citext } from "./core";
@@ -65,6 +66,21 @@ export const AppNotifications = app.table("notifications", {
     .defaultNow()
     .notNull(),
 });
+
+// Which UMS notifications each person has read. Notifications are worked out
+// when asked for (see shared/services/notificationService.ts); each has a
+// stable key, and this remembers the ones you've read.
+export const UmsNotificationReads = app.table(
+  "notification_reads",
+  {
+    constituentId: uuid("constituent_id")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "cascade" }),
+    key: text().notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.constituentId, t.key] })],
+);
 
 export const UserPreferences = app.table("user_preferences", {
   id: uuid().defaultRandom().primaryKey(),

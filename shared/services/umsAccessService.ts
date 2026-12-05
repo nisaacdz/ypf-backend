@@ -9,6 +9,7 @@ import {
 } from "@/configs/authorizer";
 import type { AuthenticatedUser } from "@/shared/types";
 import {
+  canAccessHr,
   canAccessTechnical,
   canManageCommunications,
   canManageFinance,
@@ -36,9 +37,16 @@ const isSystemAdminRole = Visitors.hasRole(ADMIN.SUPER, ADMIN.REGULAR);
 const isSuperAdmin = Visitors.hasRole(ADMIN.SUPER);
 
 export const UMS_ACCESS = {
-  // members: list (MEMBER|ADMIN) is broad; the admin directory is for
-  // admins and anyone holding a title (leaders/stats routes).
-  "ums.members.view": anyOf(isAdmin, Visitors.hasRole(MEMBER.LEADER)),
+  // The People directory (contact details, status history): admins, HR (who
+  // look after membership), the president, and chapter leads and heads for
+  // their own chapter. Not every committee title: Finance, Media and the
+  // others don't need everyone's personal details for their work.
+  "ums.members.view": anyOf(
+    isAdmin,
+    isSystemAdminRole,
+    Visitors.hasRole(MEMBER.PRESIDENT, MEMBER.CHAPTERLEAD, MEMBER.CHAPTERHEAD),
+    canAccessHr,
+  ),
   // members: create, edit, status changes → ADMIN.SUPER
   "ums.members.manage": isSuperAdmin,
 

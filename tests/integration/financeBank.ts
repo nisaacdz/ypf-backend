@@ -120,7 +120,7 @@ describe("bank work", () => {
     const again = await matchStatement(entity.id, "BANK", [{ date: "2026-11-06", description: "TRF", amount: "985.00" }]);
     expect(again.matches[0].book).toBeNull();
     await expect(reviewReconciliation(r.id, entity.id, accountant.actor, fresh())).rejects.toMatchObject({ code: "SOD_SELF_APPROVAL" });
-    await expect(reviewReconciliation(r.id, entity.id, treasurer.actor, stale())).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(reviewReconciliation(r.id, entity.id, treasurer.actor, stale())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
     expect(await reviewReconciliation(r.id, entity.id, treasurer.actor, fresh())).toMatchObject({ status: "REVIEWED", reviewedBy: treasurer.id });
     expect((await listReconciliations(entity.id))[0]).toMatchObject({ accountCode: "1110", difference: "12.00", status: "REVIEWED" });
   });

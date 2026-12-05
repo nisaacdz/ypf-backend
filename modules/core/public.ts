@@ -63,9 +63,11 @@ export {
   revokeAllSessions,
   revokeSession,
   touchSession,
+  useUpApprovalPin,
 } from "./identity/sessions";
 export type { SessionRow } from "./identity/sessions";
-export { computeAal, hasFreshStepUp } from "./identity/assurance";
+export { computeAal, hasFreshStepUp, hasFreshApproval, requireApprovalPin, usesApprovalPin, APPROVAL_PIN_SECONDS } from "./identity/assurance";
+export { pinStatus, pinProblem, createPin, changePin, resetPin, enterPin, type PinStatus } from "./identity/approvalPin";
 export { getMfaStatus } from "./identity/mfa";
 export type { Aal, SessionAuthState } from "./identity/assurance";
 

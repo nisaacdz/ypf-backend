@@ -3,7 +3,7 @@
  * need an MFA-verified session by default (core rule for the finance
  * module). Sensitive ones also need a fresh step-up.
  */
-import { CoreRoles, defineRole, definePermission, defineSodConflict, defineWorkflow, extendRole, notCreator, withinApprovalLimit } from "@/modules/core/public";
+import { CoreRoles, defineRole, definePermission, defineSodConflict, defineWorkflow, extendRole, notCreator, requireApprovalPin, withinApprovalLimit } from "@/modules/core/public";
 
 export const FinancePermissions = {
   COA_READ: "finance.coa.read",
@@ -244,6 +244,8 @@ let registered = false;
 export function registerFinancePolicies(): void {
   if (registered) return;
   registered = true;
+  // Approvals and money movements are confirmed with the person's own approval PIN.
+  requireApprovalPin("finance");
 
   const P = FinancePermissions;
   definePermission({ key: P.COA_READ, module: "finance", description: "View the chart of accounts and funds" });

@@ -21,10 +21,10 @@ import { RoleAssignments, RoleRequests } from "../db/schema";
 import type { Actor, RequestContext } from "../actor";
 import { recordAuditEvent } from "../audit/auditLog";
 import { publishEvent } from "../events/eventBus";
-import { evaluate, type Scope, type Subject } from "./engine";
-import { getRole, getPermission } from "./registry";
+import { evaluate, isActive, type Scope, type Subject } from "./engine";
+import { getRole, getPermission, conflictsWith } from "./registry";
 import { CorePermissions } from "./corePolicies";
-import { grantRoleInTx, revokeRoleInTx, subjectForActor, validateGrant } from "./assignments";
+import { grantRoleInTx, loadSubject, revokeRoleInTx, subjectForActor, validateGrant } from "./assignments";
 import type { SessionAuthState } from "../identity/assurance";
 
 export type RoleRequestRow = typeof RoleRequests.$inferSelect;
@@ -293,4 +293,54 @@ export async function listRoleRequests(
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(RoleRequests.requestedAt))
     .limit(200);
+}
+
+export interface RoleRequestDetails {
+  request: RoleRequestRow;
+  role: { key: string; label: string; module: string; sensitive: boolean; permissions: { key: string; description: string }[] } | null;
+  /** The roles the person holds right now, in every app. */
+  currentRoles: { role: string; label: string; module: string; scopeType: string; scopeId: string | null; attributes: Record<string, unknown>; validUntil: Date | null }[];
+  /** Separation-of-duties clashes approving this would create (grants only). */
+  conflicts: { withRole: string; withLabel: string; reason: string }[];
+  /** The person's other role requests, newest first. */
+  history: RoleRequestRow[];
+}
+
+/**
+ * Everything an approver should see before deciding a role request. `modules`
+ * limits it to the apps the caller may see (null = all); a request outside
+ * them is "not found".
+ */
+export async function roleRequestDetails(id: string, modules: string[] | null, now = new Date()): Promise<RoleRequestDetails> {
+  const [request] = await dbClient.db.select().from(RoleRequests).where(eq(RoleRequests.id, id));
+  if (!request || (modules && !modules.includes(request.module))) throw new ApiError("Role request not found", 404);
+
+  const def = getRole(request.role);
+  const role = def
+    ? {
+        key: def.key,
+        label: def.label,
+        module: def.module,
+        sensitive: !!def.sensitive,
+        permissions: def.permissions.map((k) => ({ key: k, description: getPermission(k)?.description ?? k })),
+      }
+    : null;
+
+  const subject = await loadSubject(request.constituentId);
+  const active = subject.grants.filter((g) => isActive(g, now));
+  const currentRoles = active.map((g) => {
+    const r = getRole(g.role);
+    return { role: g.role, label: r?.label ?? g.role, module: r?.module ?? g.role.split(".")[0], scopeType: g.scope.type, scopeId: g.scope.id ?? null, attributes: g.attributes, validUntil: g.validUntil };
+  });
+
+  const conflicts =
+    request.action === "GRANT"
+      ? conflictsWith(request.role, active.map((g) => g.role)).map((c) => {
+          const other = c.roles[0] === request.role ? c.roles[1] : c.roles[0];
+          return { withRole: other, withLabel: getRole(other)?.label ?? other, reason: c.reason };
+        })
+      : [];
+
+  const history = (await listRoleRequests({ constituentId: request.constituentId }, modules)).filter((r) => r.id !== request.id).slice(0, 10);
+  return { request, role, currentRoles, conflicts, history };
 }

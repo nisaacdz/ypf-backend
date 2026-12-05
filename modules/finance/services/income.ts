@@ -28,7 +28,7 @@ import { Donations, Dues, DuesPayments, FinancialTransactions } from "@/db/schem
 import { OrderItems, OrderPayments, Orders, Products } from "@/db/schema/shop";
 import { Projects } from "@/db/schema/activities";
 import { ensureCurrentMonthDues, getActiveDuesPolicy } from "@/shared/services/duesService";
-import { hasFreshStepUp, nextDocumentNumber, recordAuditEvent, type Actor, type RequestContext, type SessionAuthState, type Tx } from "@/modules/core/public";
+import { hasFreshApproval, nextDocumentNumber, recordAuditEvent, type Actor, type RequestContext, type SessionAuthState, type Tx } from "@/modules/core/public";
 import { Funds, IncomeReceipts } from "../db/schema";
 import { POSTING_ACCOUNTS } from "../domain/coaTemplate";
 import { fromUnits, isMoney, normalise, toUnits } from "../domain/money";
@@ -79,7 +79,7 @@ async function checkReceipt(entityId: string, input: { channel: Channel; referen
       .where(and(eq(IncomeReceipts.entityId, entityId), sql`upper(${IncomeReceipts.reference}) = ${reference.toUpperCase()}`, sql`${IncomeReceipts.status} <> 'VOIDED'`));
     if (dup) throw new ApiError(`A payment with this reference is already recorded (${dup.receiptNo}). Check it isn't a duplicate.`, 409, "DUPLICATE_REFERENCE");
   }
-  if (!hasFreshStepUp(auth)) throw new ApiError("Confirm with your authenticator to record money received", 403, "STEP_UP_REQUIRED");
+  if (!hasFreshApproval(auth)) throw new ApiError("Enter your approval PIN to record money received", 403, "PIN_REQUIRED");
   return { entity, reference: reference || `CASH-${Date.now().toString(36).toUpperCase()}` };
 }
 
@@ -330,7 +330,7 @@ export async function voidIncome(entityId: string, id: string, reason: string, a
   if (!rec || rec.entityId !== entityId) throw new ApiError("Payments through the website or Paystack are refunded through Paystack, not voided here", 409, "NOT_MANUAL");
   if (rec.status === "VOIDED") throw new ApiError("Already voided", 409);
   if (rec.recordedBy === by) throw new ApiError("Someone other than the person who recorded it must void it", 403, "SOD_VIOLATION");
-  if (!hasFreshStepUp(auth)) throw new ApiError("Confirm with your authenticator to void a receipt", 403, "STEP_UP_REQUIRED");
+  if (!hasFreshApproval(auth)) throw new ApiError("Enter your approval PIN to void a receipt", 403, "PIN_REQUIRED");
   const entity = await getEntityById(entityId);
   const today = localToday(entity.timezone);
   await dbClient.db.transaction(async (tx) => {

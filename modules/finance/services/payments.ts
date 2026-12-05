@@ -29,7 +29,7 @@ import logger from "@/configs/logger";
 import { ApiError } from "@/shared/types";
 import {
   decide,
-  hasFreshStepUp,
+  hasFreshApproval,
   nextDocumentNumber,
   publishEvent,
   recordAuditEvent,
@@ -478,7 +478,7 @@ export async function releaseBatch(
   request?: RequestContext,
 ): Promise<{ batch: BatchRow; waitingForReleasers: number; held: { paymentId: string; reason: string }[] }> {
   const by = requireUser(actor);
-  if (!hasFreshStepUp(auth)) throw new ApiError("Confirm with your authenticator to release payments", 403, "STEP_UP_REQUIRED");
+  if (!hasFreshApproval(auth)) throw new ApiError("Enter your approval PIN to release payments", 403, "PIN_REQUIRED");
   const result = await dbClient.db.transaction(async (tx) => {
     const batch = await lockBatch(tx, id);
     if (await payoutsFrozen(batch.entityId, tx)) throw new ApiError("Payouts are frozen (emergency stop). Nothing can be released until they're unfrozen.", 423, "PAYOUTS_FROZEN");
@@ -778,7 +778,7 @@ async function manualPaymentFor(tx: Tx, paymentId: string, by: string) {
 
 export async function confirmManualPayment(paymentId: string, reference: string, actor: Actor, auth: SessionAuthState, request?: RequestContext): Promise<PaymentRow> {
   const by = requireUser(actor);
-  if (!hasFreshStepUp(auth)) throw new ApiError("Confirm with your authenticator first", 403, "STEP_UP_REQUIRED");
+  if (!hasFreshApproval(auth)) throw new ApiError("Enter your approval PIN first", 403, "PIN_REQUIRED");
   await dbClient.db.transaction((tx) => manualPaymentFor(tx, paymentId, by));
   return completePayment(paymentId, { manualReference: reference.trim() }, actor, request);
 }

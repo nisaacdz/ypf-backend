@@ -20,8 +20,10 @@ import {
   decideRoleRequest,
   listRoleRequests,
   requestableModules,
+  roleRequestDetails,
 } from "../../policy/roleRequests";
 import { CorePermissions } from "../../policy/corePolicies";
+import { appModules, roleVisibility } from "../../policy/visibility";
 import { getRequestSubject, requirePermission } from "../../policy/middleware";
 import { evaluate } from "../../policy/engine";
 import { getAuthState } from "../../identity/sessions";
@@ -45,38 +47,6 @@ const ok = <T>(res: Response, data: T, status = 200, message?: string) =>
   res.status(status).json({ success: true, data, message } satisfies ApiResponse<T>);
 
 // ─── Roles ──────────────────────────────────────────────────────────────────
-
-/** Every module that has roles, except core (whose roles are granted directly). */
-const appModules = () => [...new Set(listRoles().map((r) => r.module))].filter((m) => m !== "core");
-
-const DENIED: Record<string, string> = {
-  MFA_REQUIRED: "This needs two-step sign-in. Verify with your authenticator app to continue.",
-  STEP_UP_REQUIRED: "For your security, confirm it's you with your authenticator app to continue.",
-};
-
-/**
- * Whose roles the caller may see: everything (core.roles.read), or only the
- * apps they may ask changes for (`<module>.roles.request`). Session assurance
- * is enforced exactly as requirePermission does.
- */
-async function roleVisibility(req: Request): Promise<{ all: true } | { all: false; modules: string[] }> {
-  const subject = await getRequestSubject(req);
-  const auth = getAuthState(req);
-  const reasons: string[] = [];
-  const read = evaluate(subject, CorePermissions.ROLES_READ, { auth });
-  if (read.allowed) return { all: true };
-  if (read.reason) reasons.push(read.reason);
-  const modules: string[] = [];
-  for (const m of requestableModules(subject, appModules())) {
-    const d = evaluate(subject, `${m}.roles.request`, { auth });
-    if (d.allowed) modules.push(m);
-    else if (d.reason) reasons.push(d.reason);
-  }
-  if (modules.length > 0) return { all: false, modules };
-  const assurance = reasons.find((r) => r in DENIED);
-  if (assurance) throw new ApiError(DENIED[assurance], 403, assurance);
-  throw new ApiError("You don't have permission to see roles", 403, "NO_GRANT");
-}
 
 type PersonRef = { id: string; name: string; email: string | null };
 
@@ -268,6 +238,29 @@ coreRouter.get(
         decidedByName: r.decidedBy ? (people.get(r.decidedBy)?.name ?? null) : null,
       })),
     );
+  }),
+);
+
+/** One request with what the approver needs to decide it: the role's rights, the person's current roles, conflicts, history. */
+coreRouter.get(
+  "/roles/requests/:id/details",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    const vis = await roleVisibility(req);
+    const d = await roleRequestDetails(String(req.params.id), vis.all ? null : vis.modules);
+    const people = await peopleById([d.request.constituentId, d.request.requestedBy, d.request.decidedBy, ...d.history.flatMap((h) => [h.requestedBy, h.decidedBy])]);
+    const named = <T extends { requestedBy: string; decidedBy: string | null }>(r: T) => ({
+      ...r,
+      requestedByName: people.get(r.requestedBy)?.name ?? null,
+      decidedByName: r.decidedBy ? (people.get(r.decidedBy)?.name ?? null) : null,
+    });
+    ok(res, {
+      request: { ...named(d.request), person: people.get(d.request.constituentId) ?? null },
+      role: d.role,
+      currentRoles: d.currentRoles,
+      conflicts: d.conflicts,
+      history: d.history.map(named),
+    });
   }),
 );
 

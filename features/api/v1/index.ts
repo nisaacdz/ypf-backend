@@ -1,4 +1,6 @@
 import { Router } from "express";
+import verifyRouter from "./verify";
+import notificationsRouter from "./notifications";
 import authRouter from "./auth";
 import usersRouter from "./users";
 import projectsRouter from "./projects";
@@ -76,6 +78,8 @@ apiRouter.use("/maintenance", maintenanceRouter);
 apiRouter.use("/sms", smsRouter);
 apiRouter.use("/public-team", publicTeamRouter);
 apiRouter.use("/birthdays", birthdaysRouter);
+apiRouter.use("/verify", verifyRouter);
+apiRouter.use("/notifications", notificationsRouter);
 apiRouter.use("/core", coreRouter);
 apiRouter.use("/finance", financeRouter);
 apiRouter.use("/hr", hrRouter);

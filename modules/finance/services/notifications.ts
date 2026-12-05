@@ -13,6 +13,7 @@
  * Reminders: the requester (or the Finance Director) can nudge the approvers
  * of a request still waiting, at most once a day.
  */
+import { PATH } from "./paths";
 import { and, desc, eq, gt, inArray, like, ne } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
@@ -32,15 +33,6 @@ const LABEL: Record<string, string> = {
   "finance.payment_voucher": "Payment",
   "finance.manual_journal": "Journal",
   "finance.budget": "Budget",
-};
-const PATH: Record<string, (id: string) => string> = {
-  "finance.spend_request": (id) => `/spend/${id}`,
-  "finance.expense_claim": (id) => `/claims/${id}`,
-  "finance.cash_advance": (id) => `/advances/${id}`,
-  "finance.bill": (id) => `/bills/${id}`,
-  "finance.payment_voucher": (id) => `/payments/vouchers/${id}`,
-  "finance.manual_journal": (id) => `/ledger/journals/${id}`,
-  "finance.budget": (id) => `/budgets/${id}`,
 };
 
 type Note = { id: string; at: string; title: string; body: string | null; href: string | null; tone: "good" | "warn" | "bad" | "info" };

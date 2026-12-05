@@ -131,6 +131,33 @@ export async function markMfaVerified(
   return row ?? null;
 }
 
+/** The approval PIN was just entered: good for one action in this session. */
+export async function markApprovalPinEntered(db: DbOrTx, sessionId: string): Promise<SessionRow | null> {
+  const now = new Date();
+  const [row] = await db
+    .update(AuthSessions)
+    .set({ approvalPinAt: now, lastSeenAt: now })
+    .where(and(eq(AuthSessions.id, sessionId), isNull(AuthSessions.revokedAt)))
+    .returning();
+  invalidateSessionCache(sessionId);
+  return row ?? null;
+}
+
+// PINs used up but maybe not yet cleared in the database: a request arriving
+// a moment later must not reuse them.
+const usedPins = new Map<string, number>();
+
+/** The action the PIN was entered for went through: the PIN is used up. */
+export async function useUpApprovalPin(sessionId: string, enteredAt: Date): Promise<void> {
+  if (usedPins.size > 10_000) usedPins.clear();
+  usedPins.set(sessionId, enteredAt.getTime());
+  await dbClient.db
+    .update(AuthSessions)
+    .set({ approvalPinAt: null })
+    .where(and(eq(AuthSessions.id, sessionId), eq(AuthSessions.approvalPinAt, enteredAt)));
+  invalidateSessionCache(sessionId);
+}
+
 export async function revokeSession(
   sessionId: string,
   reason: string,
@@ -224,7 +251,12 @@ type WithAuth = Request & { [AUTH_STATE]?: SessionAuthState };
 /** Called by the authenticate middleware once the session is validated. */
 export function attachAuthState(req: Request, session: SessionRow | null): void {
   (req as WithAuth)[AUTH_STATE] = session
-    ? { sessionId: session.id, aal: computeAal(session), mfaVerifiedAt: session.mfaVerifiedAt }
+    ? {
+        sessionId: session.id,
+        aal: computeAal(session),
+        mfaVerifiedAt: session.mfaVerifiedAt,
+        approvalPinAt: session.approvalPinAt && usedPins.get(session.id) !== session.approvalPinAt.getTime() ? session.approvalPinAt : null,
+      }
     : ANONYMOUS_AUTH;
 }
 

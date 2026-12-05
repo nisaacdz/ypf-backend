@@ -295,6 +295,9 @@ export const AuthSessions = core.table(
     maxExpiresAt: timestamp("max_expires_at", { withTimezone: true }).notNull(),
     mfaVerifiedAt: timestamp("mfa_verified_at", { withTimezone: true }),
     mfaMethod: text("mfa_method"), // TOTP | RECOVERY_CODE
+    // When the approval PIN was last entered in this session. Covers one
+    // action (cleared once it's used) and only for a short time.
+    approvalPinAt: timestamp("approval_pin_at", { withTimezone: true }),
     ip: text(),
     userAgent: text("user_agent"),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
@@ -307,6 +310,21 @@ export const AuthSessions = core.table(
     index("auth_sessions_expires_idx").on(t.expiresAt),
   ],
 );
+
+// ─── Approval PIN ───────────────────────────────────────────────────────────
+// A personal 4- or 6-digit PIN that confirms approvals and money movements
+// (like a mobile-money PIN). Stored as a salted scrypt hash, itself
+// field-encrypted, so a copy of the database alone can't be used to guess it.
+export const ApprovalPins = core.table("approval_pins", {
+  constituentId: uuid("constituent_id")
+    .primaryKey()
+    .references(() => Constituents.id, { onDelete: "cascade" }),
+  pinHashEnc: text("pin_hash_enc").notNull(),
+  length: integer().notNull(),
+  setAt: timestamp("set_at", { withTimezone: true }).defaultNow().notNull(),
+  failedAttempts: integer("failed_attempts").default(0).notNull(),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+});
 
 // ─── MFA ────────────────────────────────────────────────────────────────────
 export const MfaFactors = core.table(

@@ -13,6 +13,7 @@
  * whether payouts are frozen, the latest reconciliations and whether the
  * audit chain is intact.
  */
+import { PATH } from "./paths";
 import { and, desc, eq, gt, inArray, like, or, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
@@ -170,7 +171,7 @@ export async function oversightItems(entityId: string) {
 
   // Context for the events that need it: the request behind an approval, the supplier, the person.
   const instanceIds = events.filter((e) => e.resourceType === "workflow_instance" && e.resourceId).map((e) => e.resourceId!);
-  const instances = instanceIds.length ? await dbClient.db.select({ id: WorkflowInstances.id, docType: WorkflowInstances.docType, facts: WorkflowInstances.facts }).from(WorkflowInstances).where(inArray(WorkflowInstances.id, [...new Set(instanceIds)])) : [];
+  const instances = instanceIds.length ? await dbClient.db.select({ id: WorkflowInstances.id, docType: WorkflowInstances.docType, facts: WorkflowInstances.facts, resourceId: WorkflowInstances.resourceId }).from(WorkflowInstances).where(inArray(WorkflowInstances.id, [...new Set(instanceIds)])) : [];
   const byInstance = new Map(instances.map((i) => [i.id, i]));
   const vendorIds = events.filter((e) => e.resourceType === "vendor" && e.resourceId).map((e) => e.resourceId!);
   const vendorPmIds = events.map((e) => obj(e.metadata)?.vendorId).filter((x): x is string => typeof x === "string");
@@ -185,7 +186,7 @@ export async function oversightItems(entityId: string) {
     }),
   );
 
-  const picked: { e: Event; rule: (typeof RULES)[number]; ctx: Ctx }[] = [];
+  const picked: { e: Event; rule: (typeof RULES)[number]; ctx: Ctx; href: string | null }[] = [];
   for (const e of events) {
     const rule = RULES.find((r) => r.match.test(e.action));
     if (!rule) continue;
@@ -202,7 +203,7 @@ export async function oversightItems(entityId: string) {
       (typeof a?.constituentId === "string" && people.get(a.constituentId)) ||
       (typeof a?.delegateId === "string" && people.get(a.delegateId)) ||
       labelOf(e);
-    picked.push({ e, rule, ctx: { docType, facts: inst?.facts ?? null, name: name || null } });
+    picked.push({ e, rule, ctx: { docType, facts: inst?.facts ?? null, name: name || null }, href: linkFor(e, inst, vendorId ?? null) });
   }
 
   const ids = picked.map((p) => p.e.id);
@@ -210,7 +211,7 @@ export async function oversightItems(entityId: string) {
   const byEvent = new Map<string, Note[]>();
   for (const n of notes) byEvent.set(n.auditEventId, [...(byEvent.get(n.auditEventId) ?? []), n]);
 
-  return picked.map(({ e, rule, ctx }) => {
+  return picked.map(({ e, rule, ctx, href }) => {
     const amount = amountOf(e, ctx);
     const high = typeof rule.high === "function" ? rule.high(amount) : !!rule.high;
     const thread = byEvent.get(e.id) ?? [];
@@ -229,8 +230,49 @@ export async function oversightItems(entityId: string) {
       ...statusFrom(thread, high),
       thread: thread.map((n) => ({ by: n.by, at: n.at.toISOString(), text: n.text, kind: n.kind as "QUERY" | "ANSWER" | "REVIEWED" })),
       hash: e.hash ?? "",
+      /** The Finance page for the record this decision was about, to open it read-only. */
+      href,
     };
   });
+}
+
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+const PAGE: Record<string, (id: string) => string> = {
+  payment_batch: (id) => `/payments/batches/${id}`,
+  payment_voucher: (id) => `/payments/vouchers/${id}`,
+  journal_entry: (id) => `/ledger/journals/${id}`,
+  expense_claim: (id) => `/claims/${id}`,
+  cash_advance: (id) => `/advances/${id}`,
+  bill: (id) => `/bills/${id}`,
+  spend_request: (id) => `/spend/${id}`,
+  budget: (id) => `/budgets/${id}`,
+  petty_cash_fund: (id) => `/petty-cash/${id}`,
+};
+const LIST: Record<string, string> = {
+  payment: "/payments",
+  budget_virement: "/budgets",
+  petty_cash_count: "/petty-cash",
+  ledger_setting: "/settings",
+  fiscal_period: "/ledger/periods",
+  tax_code: "/ledger/tax",
+  account: "/ledger/accounts",
+  bank_reconciliation: "/bank",
+  income_receipt: "/income",
+  fund: "/programmes",
+  delegation: "/settings",
+  approval_policy: "/settings",
+};
+
+/** Where in the Finance app a reviewer can see the record behind an event. */
+export function linkFor(e: Pick<Event, "resourceType" | "resourceId" | "action">, inst: { docType: string; resourceId: string } | undefined, vendorId: string | null): string | null {
+  if (inst) return PATH[inst.docType]?.(inst.resourceId) ?? "/approvals";
+  if (vendorId && UUID_RE.test(vendorId)) return `/suppliers?open=${vendorId}`;
+  if (e.resourceType === "vendor" || e.resourceType === "vendor_payment_method") return "/suppliers";
+  if (e.action.startsWith("role.")) return "/settings?tab=people";
+  const id = e.resourceId ?? "";
+  const page = e.resourceType ? PAGE[e.resourceType] : undefined;
+  if (page && UUID_RE.test(id)) return page(id);
+  return (e.resourceType && LIST[e.resourceType]) ?? null;
 }
 
 async function itemOrThrow(entityId: string, id: string) {

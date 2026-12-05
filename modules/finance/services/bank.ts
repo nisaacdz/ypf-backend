@@ -13,7 +13,7 @@
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
-import { hasFreshStepUp, recordAuditEvent, type Actor, type DbOrTx, type RequestContext, type SessionAuthState } from "@/modules/core/public";
+import { hasFreshApproval, recordAuditEvent, type Actor, type DbOrTx, type RequestContext, type SessionAuthState } from "@/modules/core/public";
 import { Accounts, BankReconciliations, Funds, JournalEntries, JournalLines, ReconciledLines } from "../db/schema";
 import { POSTING_ACCOUNTS } from "../domain/coaTemplate";
 import { fromUnits, isMoney, normalise, toUnits } from "../domain/money";
@@ -283,7 +283,7 @@ export async function saveReconciliation(
 
 export async function reviewReconciliation(id: string, entityId: string, actor: Actor, auth: SessionAuthState, request?: RequestContext) {
   const by = requireUser(actor);
-  if (!hasFreshStepUp(auth)) throw new ApiError("Confirm with your authenticator to sign off the reconciliation", 403, "STEP_UP_REQUIRED");
+  if (!hasFreshApproval(auth)) throw new ApiError("Enter your approval PIN to sign off the reconciliation", 403, "PIN_REQUIRED");
   return dbClient.db.transaction(async (tx) => {
     const [r] = await tx.select().from(BankReconciliations).where(eq(BankReconciliations.id, id)).for("update");
     if (!r || r.entityId !== entityId) throw new ApiError("Reconciliation not found", 404);

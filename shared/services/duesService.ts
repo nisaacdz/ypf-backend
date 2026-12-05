@@ -477,6 +477,9 @@ export async function initiateDuesPayment(
 // Dues policy (super-admin-configured monthly amount) + month auto-ensure
 // ---------------------------------------------------------------------------
 
+type Tx = Parameters<Parameters<typeof dbClient.db.transaction>[0]>[0];
+type DbOrTx = typeof dbClient.db | Tx;
+
 export type DuesPolicy = {
   id: string;
   amount: string;
@@ -490,8 +493,8 @@ export type DuesPolicy = {
  * Returns the currently active dues policy (singleton — only one row has
  * `endedAt IS NULL`). Null if no policy has ever been set.
  */
-export async function getActiveDuesPolicy(): Promise<DuesPolicy | null> {
-  const [policy] = await dbClient.db
+export async function getActiveDuesPolicy(db: DbOrTx = dbClient.db): Promise<DuesPolicy | null> {
+  const [policy] = await db
     .select()
     .from(schema.DuesPolicies)
     .where(sql`${schema.DuesPolicies.endedAt} IS NULL`)
@@ -505,11 +508,15 @@ export async function getActiveDuesPolicy(): Promise<DuesPolicy | null> {
  * row (sets `endedAt = now`) and inserts a new one. Subsequent dues rows
  * created via `ensureCurrentMonthDues()` will use the new amount/currency.
  */
-export async function setDuesPolicy(input: {
-  amount: number;
-  currency: string;
-  createdBy?: string;
-}): Promise<DuesPolicy> {
+export async function setDuesPolicy(
+  input: {
+    amount: number;
+    currency: string;
+    createdBy?: string;
+  },
+  /** Run inside this transaction (approving a request does both together). */
+  outer?: Tx,
+): Promise<DuesPolicy> {
   const { amount, currency, createdBy } = input;
   if (!Number.isFinite(amount) || amount <= 0) {
     throw new ApiError("Amount must be a positive number", 400);
@@ -519,7 +526,7 @@ export async function setDuesPolicy(input: {
     throw new ApiError("Currency must be a 3-letter ISO code", 400);
   }
 
-  return await dbClient.db.transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     const now = new Date();
     await tx
       .update(schema.DuesPolicies)
@@ -535,7 +542,8 @@ export async function setDuesPolicy(input: {
       })
       .returning();
     return created;
-  });
+  };
+  return outer ? run(outer) : dbClient.db.transaction(run);
 }
 
 /**

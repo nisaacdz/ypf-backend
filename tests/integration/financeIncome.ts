@@ -51,7 +51,7 @@ describe("money paid by hand", () => {
   });
 
   it("dues: receipt, the member's record, posted once, no second payment for the month", async () => {
-    await expect(recordDues(entity.id, { memberId, channel: "MOMO", reference: ref("MP1"), date: "2026-02-01" }, treasurer.actor, stale())).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(recordDues(entity.id, { memberId, channel: "MOMO", reference: ref("MP1"), date: "2026-02-01" }, treasurer.actor, stale())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
     await expect(recordDues(entity.id, { memberId, channel: "BANK", reference: "x", date: "2026-02-01" }, treasurer.actor, fresh())).rejects.toMatchObject({ code: "REFERENCE_REQUIRED" });
     await expect(recordDues(entity.id, { memberId, channel: "PAYSTACK", reference: ref("P"), date: "2026-02-01" }, treasurer.actor, fresh())).rejects.toMatchObject({ statusCode: 422 });
     const d = await recordDues(entity.id, { memberId, channel: "MOMO", reference: ref("MP1"), date: "2026-02-01", note: "Paid at the meeting" }, treasurer.actor, fresh());
@@ -86,7 +86,7 @@ describe("money paid by hand", () => {
   it("voiding: someone else, step-up, the posting reversed, the dues no longer count", async () => {
     const d = (await listDues(entity.id)).find((x) => x.memberId === memberId && x.status === "PAID")!;
     await expect(voidIncome(entity.id, d.id, "Wrong member", treasurer.actor, fresh())).rejects.toMatchObject({ code: "SOD_VIOLATION" });
-    await expect(voidIncome(entity.id, d.id, "Wrong member", accountant.actor, stale())).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(voidIncome(entity.id, d.id, "Wrong member", accountant.actor, stale())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
     await expect(voidIncome(entity.id, randomUUID(), "Wrong member", accountant.actor, fresh())).rejects.toMatchObject({ code: "NOT_MANUAL" });
     await voidIncome(entity.id, d.id, "Wrong member", accountant.actor, fresh());
     const after = (await listDues(entity.id)).find((x) => x.id === d.id)!;

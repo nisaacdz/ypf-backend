@@ -19,7 +19,7 @@ import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
 import { Projects } from "@/db/schema/activities";
-import { hasFreshStepUp, recordAuditEvent, type Actor, type RequestContext, type SessionAuthState } from "@/modules/core/public";
+import { hasFreshApproval, recordAuditEvent, type Actor, type RequestContext, type SessionAuthState } from "@/modules/core/public";
 import { Accounts, BudgetLines, Budgets, BudgetVirements, FiscalYears, Funds, JournalEntries, JournalLines } from "../db/schema";
 import { POSTING_ACCOUNTS } from "../domain/coaTemplate";
 import { splitOf } from "../domain/budget";
@@ -126,7 +126,7 @@ export async function recordGrantReceipt(
   if (input.date > localToday(entity.timezone)) throw new ApiError("The date can't be in the future", 422);
   const reference = input.reference.trim();
   if (reference.length < 3) throw new ApiError("Enter the bank reference", 422);
-  if (!hasFreshStepUp(auth)) throw new ApiError("Confirm with your authenticator to record money received", 403, "STEP_UP_REQUIRED");
+  if (!hasFreshApproval(auth)) throw new ApiError("Enter your approval PIN to record money received", 403, "PIN_REQUIRED");
   const [fund] = await dbClient.db.select().from(Funds).where(eq(Funds.id, fundId));
   if (!fund || fund.entityId !== entityId) throw new ApiError("Fund not found", 404);
   if (!fund.active) throw new ApiError("This fund is switched off", 409);
@@ -262,7 +262,7 @@ export async function decideVirement(
   const by = requireUser(actor);
   const note = comment.trim();
   if (decision === "REJECT" && note.length < 3) throw new ApiError("Say why", 422);
-  if (!hasFreshStepUp(auth)) throw new ApiError("Confirm with your authenticator to decide a budget move", 403, "STEP_UP_REQUIRED");
+  if (!hasFreshApproval(auth)) throw new ApiError("Enter your approval PIN to decide a budget move", 403, "PIN_REQUIRED");
   const row = await dbClient.db.transaction(async (tx) => {
     const [v] = await tx.select().from(BudgetVirements).where(eq(BudgetVirements.id, id)).for("update");
     if (!v || v.entityId !== entityId) throw new ApiError("Budget move not found", 404);

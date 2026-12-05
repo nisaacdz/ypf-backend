@@ -10,8 +10,10 @@ import {
 } from "../utils/cookies";
 import {
   attachAuthState,
+  getAuthState,
   getLiveSession,
   touchSession,
+  useUpApprovalPin,
   type SessionRow,
 } from "@/modules/core/public";
 
@@ -52,6 +54,14 @@ async function resolveRequestUser(req: Request, res: Response): Promise<Resoluti
   }
   // Assurance is computed from the session as it was before this request touches it.
   attachAuthState(req, session);
+  // An approval PIN covers one action: once a request that relied on it
+  // succeeds, it's used up.
+  const pinEnteredAt = session?.approvalPinAt;
+  if (session && pinEnteredAt) {
+    res.on("finish", () => {
+      if (getAuthState(req).approvalUsed && res.statusCode < 400) void useUpApprovalPin(session.id, pinEnteredAt).catch(() => undefined);
+    });
+  }
 
   const tokenAge = Math.floor(Date.now() / 1000) - iat;
   const refreshThreshold = 30 * 60; // 30 minutes in seconds

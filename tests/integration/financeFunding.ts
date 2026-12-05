@@ -87,7 +87,7 @@ describe("funds, grants, budget moves, opening balances", () => {
     await expect(saveFund(entity.id, null, { code: "UNI-26", name: "Again", restriction: "UNRESTRICTED" }, accountant.actor)).rejects.toMatchObject({ statusCode: 409 });
     await expect(saveFund(entity.id, gen, { code: "GEN", name: "General fund", restriction: "TEMP_PURPOSE", donor: "x" }, accountant.actor)).rejects.toMatchObject({ statusCode: 409 });
 
-    await expect(recordGrantReceipt(entity.id, f.id, { amount: "4000.00", date: "2026-02-01", into: "BANK", reference: "UNI-TR1" }, accountant.actor, stale())).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(recordGrantReceipt(entity.id, f.id, { amount: "4000.00", date: "2026-02-01", into: "BANK", reference: "UNI-TR1" }, accountant.actor, stale())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
     const e = await recordGrantReceipt(entity.id, f.id, { amount: "4000.00", date: "2026-02-01", into: "BANK", reference: "UNI-TR1" }, accountant.actor, fresh());
     const j = (await getJournal(e.id))!;
     expect(j.lines.map((l) => [l.accountCode, l.debit, l.credit, l.fundId, l.projectId])).toEqual([
@@ -130,7 +130,7 @@ describe("funds, grants, budget moves, opening balances", () => {
     expect(v).toMatchObject({ status: "PENDING", amount: "300.00", fromLabel: "Communication and internet · General" });
 
     await expect(decideVirement(entity.id, v.id, "APPROVE", "", accountant.actor, fresh())).rejects.toMatchObject({ code: "SOD_SELF_APPROVAL" });
-    await expect(decideVirement(entity.id, v.id, "APPROVE", "", director.actor, stale())).rejects.toMatchObject({ code: "STEP_UP_REQUIRED" });
+    await expect(decideVirement(entity.id, v.id, "APPROVE", "", director.actor, stale())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
     const done = await decideVirement(entity.id, v.id, "APPROVE", "Fine", director.actor, fresh());
     expect(done).toMatchObject({ status: "APPROVED", decidedBy: director.id });
     const lines = await dbClient.db.select().from(BudgetLines).where(eq(BudgetLines.budgetId, b.id));

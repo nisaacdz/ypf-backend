@@ -34,7 +34,7 @@ import { systemActor, type Actor, type RequestContext } from "../actor";
 import { recordAuditEvent } from "../audit/auditLog";
 import { publishEvent } from "../events/eventBus";
 import type { SessionAuthState } from "../identity/assurance";
-import { hasFreshStepUp } from "../identity/assurance";
+import { DEFAULT_STEP_UP_SECONDS, stepUpDenial } from "../identity/assurance";
 import { loadSubject } from "../policy/assignments";
 import { evaluate, type Subject } from "../policy/engine";
 import { getRole } from "../policy/registry";
@@ -98,7 +98,7 @@ export function checkEligibility(input: EligibilityInput): Eligibility {
   const direct = evaluate(input.actorSubject, input.step.permission, ctx);
   if (direct.allowed) return { allowed: true, onBehalfOf: null, reason: null };
   // MFA problems are about the person acting, so delegation can't fix them.
-  if (direct.reason === "MFA_REQUIRED" || direct.reason === "STEP_UP_REQUIRED") {
+  if (direct.reason === "MFA_REQUIRED" || direct.reason === "STEP_UP_REQUIRED" || direct.reason === "PIN_REQUIRED") {
     return { allowed: false, onBehalfOf: null, reason: direct.reason };
   }
 
@@ -287,6 +287,7 @@ const DENIAL_CODES: Record<string, string> = {
   SOD_PRIOR_STEP: "You've already acted on this request, so someone else must take this step.",
   MFA_REQUIRED: "This needs two-step sign-in. Verify with your authenticator app to continue.",
   STEP_UP_REQUIRED: "For your security, confirm it's you with your authenticator app to continue.",
+  PIN_REQUIRED: "Enter your approval PIN to continue.",
   OVER_APPROVAL_LIMIT: "This amount is above your approval limit.",
 };
 
@@ -353,8 +354,9 @@ export async function decide(input: DecideInput, tx?: Tx): Promise<DecideOutcome
       const reason = eligibility.reason ?? "NO_GRANT";
       throw new ApiError(DENIAL_CODES[reason] ?? `You can't act on this step (${reason}).`, 403, reason);
     }
-    if (step.requireStepUp && !(input.auth && hasFreshStepUp(input.auth))) {
-      throw new ApiError(DENIAL_CODES.STEP_UP_REQUIRED, 403, "STEP_UP_REQUIRED");
+    if (step.requireStepUp) {
+      const needs = input.auth ? stepUpDenial(input.auth, step.permission, DEFAULT_STEP_UP_SECONDS) : "STEP_UP_REQUIRED";
+      if (needs) throw new ApiError(DENIAL_CODES[needs], 403, needs);
     }
 
     const [decisionRow] = await db
