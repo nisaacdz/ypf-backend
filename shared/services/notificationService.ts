@@ -6,7 +6,7 @@
  *  - announcements sent to you
  *  - dues reminders for the current month
  *  - events you registered for that start within two days
- *  - decisions on role changes for you
+ *  - decisions on role changes for you, and leadership roles given or removed
  *  - changes to your membership status, and your card running out soon
  *
  * For people who look after others:
@@ -24,7 +24,7 @@ import { and, desc, eq, gt, gte, inArray, isNull, lte, ne, or } from "drizzle-or
 import dbClient from "@/configs/db";
 import schema from "@/db/schema";
 import { getRole } from "@/modules/core/public";
-import { RoleRequests } from "@/modules/core/db/schema";
+import { AuditEvents, RoleRequests } from "@/modules/core/db/schema";
 import type { RoleVisibility } from "@/modules/core/policy/visibility";
 
 const DAY = 86_400_000;
@@ -73,7 +73,7 @@ async function personal(me: string, now: Date): Promise<{ notes: Notification[];
   const since = new Date(now.getTime() - 30 * DAY);
   const notes: Notification[] = [];
 
-  const [announcements, dues, events, decisions, memberships, policyDecisions] = await Promise.all([
+  const [announcements, dues, events, decisions, memberships, policyDecisions, leadership] = await Promise.all([
     dbClient.db
       .select({ id: schema.Announcements.id, title: schema.Announcements.title, content: schema.Announcements.content, publishedAt: schema.Announcements.publishedAt, isRead: schema.ConstituentAnnouncements.isRead })
       .from(schema.ConstituentAnnouncements)
@@ -120,6 +120,20 @@ async function personal(me: string, now: Date): Promise<{ notes: Notification[];
       .from(schema.DuesPolicyRequests)
       .where(and(eq(schema.DuesPolicyRequests.requestedBy, me), inArray(schema.DuesPolicyRequests.status, ["APPROVED", "DECLINED"]), gt(schema.DuesPolicyRequests.decidedAt, since)))
       .orderBy(desc(schema.DuesPolicyRequests.decidedAt))
+      .limit(10),
+    dbClient.db
+      .select({ id: AuditEvents.id, action: AuditEvents.action, metadata: AuditEvents.metadata, actorId: AuditEvents.actorId, occurredAt: AuditEvents.occurredAt })
+      .from(AuditEvents)
+      .where(
+        and(
+          eq(AuditEvents.module, "core"),
+          inArray(AuditEvents.action, ["leadership.granted", "leadership.removed"]),
+          eq(AuditEvents.resourceType, "constituent"),
+          eq(AuditEvents.resourceId, me),
+          gt(AuditEvents.occurredAt, since),
+        ),
+      )
+      .orderBy(desc(AuditEvents.occurredAt))
       .limit(10),
   ]);
 
@@ -186,6 +200,21 @@ async function personal(me: string, now: Date): Promise<{ notes: Notification[];
       body: [r.decidedBy ? `By ${deciders.get(r.decidedBy) ?? "an admin"}` : null, r.decisionComment].filter(Boolean).join(" · ") || null,
       href: null,
       tone: r.action === "REVOKE" ? (approved ? "warn" : "info") : approved ? "good" : "bad",
+    });
+  }
+
+  const leaders = await namesOf(leadership.map((l) => l.actorId));
+  for (const l of leadership) {
+    const label = String((l.metadata as { label?: unknown } | null)?.label ?? "leadership");
+    const granted = l.action === "leadership.granted";
+    notes.push({
+      id: `leadership:${l.id}`,
+      at: l.occurredAt.toISOString(),
+      kind: "role",
+      title: granted ? `You are now ${label.toLowerCase()}` : `You are no longer ${label.toLowerCase()}`,
+      body: l.actorId ? `By ${leaders.get(l.actorId) ?? "a super admin"}` : null,
+      href: null,
+      tone: granted ? "good" : "warn",
     });
   }
 
