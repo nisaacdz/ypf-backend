@@ -195,6 +195,28 @@ describe("People grow and engage", () => {
     expect((await listPeopleNotifications(await v(staff))).some((n) => n.title === "Training approved: Excel for reporting")).toBe(true);
   });
 
+  it("learning: a course can carry a link and reading material staff open in People", async () => {
+    await expect(Learn.saveCourse(await v(officer), { title: `Bad link ${tag}`, provider: "YPF", kind: "ONLINE", hours: 1, mandatory: false, validMonths: null, description: "", link: "javascript:alert(1)" }, officer.actor)).rejects.toMatchObject({ statusCode: 422 });
+    const id = (await Learn.saveCourse(await v(officer), { title: `Reading ${tag}`, provider: "YPF", kind: "ONLINE", hours: 1, mandatory: false, validMonths: null, description: "Short read", link: "https://example.org/course", content: "Why it matters\n- Point one" }, officer.actor)).id;
+    const c = (await Learn.learning(await v(staff))).courses.find((x) => x.id === id)!;
+    expect(c).toMatchObject({ link: "https://example.org/course", content: "Why it matters\n- Point one" });
+    await Learn.saveCourse(await v(officer), { id, title: `Reading ${tag}`, provider: "YPF", kind: "ONLINE", hours: 1, mandatory: false, validMonths: null, description: "", active: false }, officer.actor);
+  });
+
+  it("lets the UMS super admin view HR-wide pages but change nothing", async () => {
+    const sa = await person("Super", "core.oversight_admin");
+    const sv = await v(sa);
+    expect(sv.viewAll).toBe(true);
+    expect((await v(staff)).viewAll).toBe(false);
+    // Views: everyone's goals and reviews, all training, survey results and enrolments.
+    await expect(Perf.goals(sv, "all")).resolves.toBeDefined();
+    await expect(Perf.reviews(sv, "all")).resolves.toBeDefined();
+    expect((await Learn.learning(sv)).canSeeAll).toBe(true);
+    // Changes nothing.
+    await expect(Learn.saveCourse(sv, { title: `Nope ${tag}`, provider: "YPF", kind: "ONLINE", hours: 1, mandatory: false, validMonths: null, description: "" }, sa.actor)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(Learn.assignTraining(sv, courseId!, [staffEmp], inDays(30), sa.actor)).rejects.toMatchObject({ statusCode: 403 });
+  });
+
   it("speak up: a private code, encrypted content, break-glass access in two PIN steps", async () => {
     const s = await Cases.speakUp(await v(staff), { kind: "SAFEGUARDING", summary: `A volunteer messaged a student privately at night ${tag}`, anonymous: true, about: "" }, staff.actor);
     expect(s.code).toMatch(/^[A-Z]+-\d{6}$/);

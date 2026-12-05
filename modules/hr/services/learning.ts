@@ -20,9 +20,10 @@ import { hasRole, namesOf, needStaff, type Viewer } from "./records";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const isHR = (v: Viewer) => hasRole(v, HrRoles.MANAGER, HrRoles.OFFICER);
-const seesAll = (v: Viewer) => isHR(v) || hasRole(v, HrRoles.EXECUTIVE, HrRoles.AUDITOR);
+// Auditors and the UMS super admin (both hold the audit read) see everyone's training.
+const seesAll = (v: Viewer) => isHR(v) || hasRole(v, HrRoles.EXECUTIVE, HrRoles.AUDITOR) || v.audit;
 
-const courseView = (c: typeof Courses.$inferSelect) => ({ id: c.id, title: c.title, provider: c.provider, kind: c.kind as "ONLINE" | "IN_PERSON", hours: Number(c.hours), mandatory: c.mandatory, validMonths: c.validMonths, description: c.description });
+const courseView = (c: typeof Courses.$inferSelect) => ({ id: c.id, title: c.title, provider: c.provider, kind: c.kind as "ONLINE" | "IN_PERSON", hours: Number(c.hours), mandatory: c.mandatory, validMonths: c.validMonths, description: c.description, link: c.link, content: c.content });
 
 export async function learning(v: Viewer) {
   needStaff(v);
@@ -79,7 +80,7 @@ export async function learning(v: Viewer) {
   };
 }
 
-export type CourseInput = { id?: string; title: string; provider: string; kind: "ONLINE" | "IN_PERSON"; hours: number; mandatory: boolean; validMonths: number | null; description: string; active?: boolean };
+export type CourseInput = { id?: string; title: string; provider: string; kind: "ONLINE" | "IN_PERSON"; hours: number; mandatory: boolean; validMonths: number | null; description: string; link?: string | null; content?: string; active?: boolean };
 
 /** HR adds or changes a course (or takes it out of the catalogue). */
 export async function saveCourse(v: Viewer, input: CourseInput, actor: Actor, request?: RequestContext) {
@@ -88,7 +89,9 @@ export async function saveCourse(v: Viewer, input: CourseInput, actor: Actor, re
   if (input.title.trim().length < 3 || input.provider.trim().length < 2) throw new ApiError("Add the course title and who runs it", 422);
   if (!(input.hours > 0 && input.hours <= 500)) throw new ApiError("Enter the hours", 422);
   if (input.validMonths !== null && !(Number.isInteger(input.validMonths) && input.validMonths > 0 && input.validMonths <= 120)) throw new ApiError("Valid for: whole months, or leave empty", 422);
-  const values = { title: input.title.trim(), provider: input.provider.trim(), kind: input.kind, hours: String(input.hours), mandatory: input.mandatory, validMonths: input.validMonths, description: input.description.trim(), active: input.active ?? true, updatedBy: v.constituentId, updatedAt: new Date() };
+  const link = input.link?.trim() || null;
+  if (link && !/^https:\/\/[^\s]+\.[^\s]+$/i.test(link)) throw new ApiError("The link must be a web address starting with https://", 422);
+  const values = { title: input.title.trim(), provider: input.provider.trim(), kind: input.kind, hours: String(input.hours), mandatory: input.mandatory, validMonths: input.validMonths, description: input.description.trim(), link, content: (input.content ?? "").trim(), active: input.active ?? true, updatedBy: v.constituentId, updatedAt: new Date() };
   let id = input.id;
   if (id) {
     const [c] = await dbClient.db.update(Courses).set(values).where(eq(Courses.id, id)).returning({ id: Courses.id });

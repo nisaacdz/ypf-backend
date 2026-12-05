@@ -88,7 +88,7 @@ export async function myLeave(v: Viewer) {
 export async function leaveRequests(v: Viewer, scope: "team" | "all") {
   needStaff(v);
   if (scope === "all") {
-    if (!v.manage && !hasRole(v, HrRoles.EXECUTIVE)) throw new ApiError("Only HR sees everyone's leave", 403, "FORBIDDEN");
+    if (!v.manage && !v.viewAll && !hasRole(v, HrRoles.EXECUTIVE)) throw new ApiError("Only HR sees everyone's leave", 403, "FORBIDDEN");
     return views(await dbClient.db.select().from(LeaveRequests).orderBy(desc(LeaveRequests.startDate)).limit(2000));
   }
   if (!v.employeeId) return [];
@@ -254,7 +254,7 @@ export async function employeeLeave(v: Viewer, employeeId: string) {
   needStaff(v);
   const [e] = await dbClient.db.select({ id: Employees.id, managerId: Employees.managerId }).from(Employees).where(eq(Employees.id, employeeId));
   if (!e) throw new ApiError("Employee not found", 404);
-  const allowed = employeeId === v.employeeId || (!!v.employeeId && e.managerId === v.employeeId) || v.manage || hasRole(v, HrRoles.EXECUTIVE);
+  const allowed = employeeId === v.employeeId || (!!v.employeeId && e.managerId === v.employeeId) || v.manage || v.viewAll || hasRole(v, HrRoles.EXECUTIVE);
   if (!allowed) return { balances: [], requests: [] };
   const rows = await dbClient.db.select().from(LeaveRequests).where(eq(LeaveRequests.employeeId, employeeId)).orderBy(desc(LeaveRequests.startDate));
   return { balances: await balancesFor(employeeId), requests: await views(rows) };

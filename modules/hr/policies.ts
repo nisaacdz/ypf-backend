@@ -96,6 +96,14 @@ export const DEFAULT_CASE_ACCESS_POLICY = {
 
 /** Read-only HR data (no pay, no cases). */
 const READ = [HrPermissions.RECORDS_READ, HrPermissions.REPORTS];
+/** Everything an HR auditor reads: the UMS super admin's view of People. */
+export const OVERSIGHT_READ = [
+  ...READ,
+  HrPermissions.COMPENSATION_READ,
+  HrPermissions.ATTENDANCE_READ,
+  HrPermissions.SUMMARY_READ,
+  HrPermissions.AUDIT_READ,
+];
 
 export function registerHrPolicies(): void {
   if (registered) return;
@@ -240,7 +248,7 @@ export function registerHrPolicies(): void {
     key: HrRoles.AUDITOR,
     module: "hr",
     label: "Auditor (read-only; grant with an end date)",
-    permissions: [...READ, P.COMPENSATION_READ, P.ATTENDANCE_READ, P.SUMMARY_READ, P.AUDIT_READ],
+    permissions: [...OVERSIGHT_READ],
     scopeTypes: ["global", "entity"],
   });
   defineRole({
@@ -253,9 +261,12 @@ export function registerHrPolicies(): void {
     sensitive: true,
   });
 
-  // The board sees aggregates only; the UMS super admin also reads the audit trail.
+  // The board sees aggregates only. The UMS super admin views everything an
+  // HR auditor does (records, payroll, attendance, reports, audit) and can
+  // never change anything: running and approving payroll stays with the
+  // payroll team and approvers. Case files stay behind break-glass.
   extendRole(CoreRoles.BOARD_MEMBER, "hr", [P.SUMMARY_READ]);
-  extendRole(CoreRoles.OVERSIGHT_ADMIN, "hr", [P.SUMMARY_READ, P.AUDIT_READ]);
+  extendRole(CoreRoles.OVERSIGHT_ADMIN, "hr", [...OVERSIGHT_READ]);
 
   defineWorkflow({ docType: HrWorkflows.CASE_ACCESS, module: "hr", label: "Break-glass case access", resourceType: "hr_case" });
 

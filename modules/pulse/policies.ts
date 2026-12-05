@@ -169,6 +169,8 @@ export function registerPulsePolicies(): void {
     scopeTypes: ["global"],
   });
 
+  // The board reads the monthly summary. The UMS super admin reads everything
+  // in Pulse (status, findings, alerts, audit) and can never change anything.
   extendRole(CoreRoles.BOARD_MEMBER, "pulse", [P.SUMMARY_READ]);
-  extendRole(CoreRoles.OVERSIGHT_ADMIN, "pulse", [P.SUMMARY_READ]);
+  extendRole(CoreRoles.OVERSIGHT_ADMIN, "pulse", [P.HEALTH_READ, P.FINDINGS_READ, P.FINDINGS_READ_ALL, P.ALERTS_READ, P.SUMMARY_READ, P.AUDIT_READ]);
 }

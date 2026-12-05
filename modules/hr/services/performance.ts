@@ -29,7 +29,8 @@ const seal = (v: unknown, ctx: string) => getFieldEncryptor().encrypt(JSON.strin
 const unseal = async <T>(env: string | null, ctx: string): Promise<T | null> => (env ? (JSON.parse(await getFieldEncryptor().decrypt(env, ctx)) as T) : null);
 
 const isHR = (v: Viewer) => hasRole(v, HrRoles.MANAGER, HrRoles.OFFICER);
-const leadership = (v: Viewer) => isHR(v) || hasRole(v, HrRoles.EXECUTIVE);
+/** Sees everyone's goals and reviews (the UMS super admin views them read-only). */
+const leadership = (v: Viewer) => isHR(v) || hasRole(v, HrRoles.EXECUTIVE) || v.viewAll;
 
 async function employee(id: string) {
   const [e] = await dbClient.db.select().from(Employees).where(eq(Employees.id, id));
@@ -309,7 +310,7 @@ async function pipViews(rows: (typeof Pips.$inferSelect)[], v: Viewer) {
 
 export async function pips(v: Viewer) {
   needStaff(v);
-  const rows = isHR(v)
+  const rows = isHR(v) || v.viewAll
     ? await dbClient.db.select().from(Pips).orderBy(desc(Pips.createdAt))
     : v.employeeId
       ? await dbClient.db.select().from(Pips).where(or(eq(Pips.employeeId, v.employeeId), eq(Pips.managerId, v.employeeId))).orderBy(desc(Pips.createdAt))

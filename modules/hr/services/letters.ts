@@ -85,10 +85,10 @@ async function views(v: Viewer, rows: LetterRow[]) {
 export async function listLetters(v: Viewer, employeeId?: string) {
   needStaff(v);
   if (!employeeId) {
-    if (!v.manage) throw new ApiError("The letters queue is for HR", 403, "FORBIDDEN");
+    if (!v.manage && !v.viewAll) throw new ApiError("The letters queue is for HR", 403, "FORBIDDEN");
     return views(v, await dbClient.db.select().from(HrLetters).orderBy(desc(HrLetters.requestedAt)).limit(500));
   }
-  if (employeeId !== v.employeeId && !v.manage) throw new ApiError("Only HR and the person can see their letters", 403, "FORBIDDEN");
+  if (employeeId !== v.employeeId && !v.manage && !v.viewAll) throw new ApiError("Only HR and the person can see their letters", 403, "FORBIDDEN");
   return views(v, await dbClient.db.select().from(HrLetters).where(eq(HrLetters.employeeId, employeeId)).orderBy(desc(HrLetters.requestedAt)));
 }
 
