@@ -12,6 +12,12 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The test suite shares one database. A push to prod starts this workflow
+    # and ci.yml together; two suites at once clash over the same
+    # rows, so they take turns.
+    concurrency:
+      group: backend-test-database
+      cancel-in-progress: false
     permissions:
       contents: read # required for actions/checkout
 
