@@ -11,6 +11,7 @@
  *   GET   /hr/employees                   staff list (restricted fields per viewer)
  *   GET   /hr/employees/:id               one record, with job history
  *   POST  /hr/employees                   add someone (HR; PIN when setting pay)
+ *   POST  /hr/employees/import        { rows, commit }: check a staff list; add all of it (HR; PIN with pay)
  *   PATCH /hr/employees/:id               change a record (HR)
  *   PUT   /hr/employees/:id/programme-split
  *   GET   /hr/departments | PUT /hr/departments
@@ -22,6 +23,7 @@
  *   POST  /hr/bank-changes/:id/decide     { decision, note }                                (PIN)
  *   GET   /hr/settings    | PATCH /hr/settings/:section  { patch, reason }                  (PIN)
  *   GET   /hr/audit                        People audit log (HR Manager, auditor)
+ *   GET   /hr/notifications | POST /hr/notifications/read  { ids? }
  *   GET   /hr/pending                      counts waiting for this person
  */
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -31,6 +33,7 @@ import { ApiError, type ApiResponse } from "@/shared/types";
 import { actorFromRequest, requestContextFrom } from "@/modules/core/public";
 import { getAuthState } from "@/modules/core/identity/sessions";
 import * as R from "../../services/records";
+import { listPeopleNotifications, markPeopleNotificationsRead } from "../../services/notifications";
 
 const recordsRouter = Router();
 
@@ -127,6 +130,45 @@ recordsRouter.post(
     const c = ctx(req);
     const r = await R.createEmployee(await viewer(req), req.Body, c.actor, c.auth, c.request);
     ok(res, r, 201, r.linkedLogin ? "Added and linked to their YPF login" : "Added. Their login links when they sign up with this email.");
+  }),
+);
+
+const cell = (max: number) => z.string().max(max).optional();
+recordsRouter.post(
+  "/employees/import",
+  validateBody(
+    z.object({
+      commit: z.boolean().default(false),
+      rows: z
+        .array(
+          z.object({
+            name: z.string().max(120),
+            title: z.string().max(120),
+            email: z.string().max(200),
+            phone: cell(20),
+            department: z.string().max(120),
+            position: cell(120),
+            managerEmail: cell(200),
+            contract: z.string().max(40),
+            startDate: z.string().max(20),
+            contractEnd: cell(20),
+            probationEnd: cell(20),
+            location: cell(80),
+            dob: cell(20),
+            ghanaCard: cell(20),
+            ssnitNo: cell(30),
+            tin: cell(30),
+            basic: cell(20),
+          }),
+        )
+        .min(1)
+        .max(500),
+    }),
+  ),
+  wrap(async (req, res) => {
+    const c = ctx(req);
+    const r = await R.importEmployees(await viewer(req), req.Body.rows, req.Body.commit, c.actor, c.auth, c.request);
+    ok(res, r, 200, r.created ? `${r.created} people added` : undefined);
   }),
 );
 
@@ -259,6 +301,16 @@ recordsRouter.patch(
 );
 
 recordsRouter.get("/audit", wrap(async (req, res) => ok(res, await R.hrAuditLog(await viewer(req)))));
+
+recordsRouter.get("/notifications", wrap(async (req, res) => ok(res, await listPeopleNotifications(await viewer(req)))));
+recordsRouter.post(
+  "/notifications/read",
+  validateBody(z.object({ ids: z.array(z.string().max(120)).max(500).optional() })),
+  wrap(async (req, res) => {
+    await markPeopleNotificationsRead(await viewer(req), req.Body.ids);
+    ok(res, null);
+  }),
+);
 
 recordsRouter.get("/pending", wrap(async (req, res) => ok(res, await R.pendingCounts(await viewer(req)))));
 

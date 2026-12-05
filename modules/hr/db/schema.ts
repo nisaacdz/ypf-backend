@@ -20,6 +20,7 @@ import {
   jsonb,
   numeric,
   pgSchema,
+  primaryKey,
   type AnyPgColumn,
   text,
   timestamp,
@@ -286,3 +287,121 @@ export const PeopleSettings = hr.table("settings", {
   updatedBy: by("updated_by"),
   updatedAt: updatedAt(),
 }, (t) => [check("settings_single_row", sql`${t.id} = 1`)]);
+
+/** Which People notifications someone has read (the feed itself is worked out when asked). */
+export const PeopleNotificationReads = hr.table(
+  "notification_reads",
+  {
+    constituentId: uuid("constituent_id")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "cascade" }),
+    key: text().notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.constituentId, t.key] })],
+);
+
+// ─── Release 1b: documents, probation, letters, compliance ──────────────────
+
+/** A file someone uploaded to People (type checked from its bytes). Stored like Finance's receipts. */
+export const PeopleFiles = hr.table("files", {
+  id: uuid().defaultRandom().primaryKey(),
+  uploadedBy: uuid("uploaded_by").notNull(),
+  externalId: text("external_id").notNull(),
+  mimeType: text("mime_type").notNull(),
+  size: integer().notNull(),
+  sha256: text().notNull(),
+  /** The uploader's file name, for display only (never a path). */
+  fileName: text("file_name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** An employee's document: contract, ID, certificate... HR checks what staff upload (never their own). */
+export const EmployeeDocuments = hr.table(
+  "documents",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => Employees.id, { onDelete: "cascade" }),
+    category: text().notNull(),
+    name: text().notNull(),
+    fileId: uuid("file_id").references(() => PeopleFiles.id, { onDelete: "restrict" }),
+    uploadedBy: uuid("uploaded_by").notNull(),
+    uploadedAt: timestamp("uploaded_at", { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: date("expires_at", { mode: "string" }),
+    status: text().notNull().default("PENDING_CHECK"),
+    checkedBy: uuid("checked_by"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    note: text(),
+    /** Medical documents: the person and HR only. */
+    restricted: boolean().notNull().default(false),
+  },
+  (t) => [
+    index("hr_documents_employee_idx").on(t.employeeId),
+    check("hr_documents_category", sql`${t.category} IN ('CONTRACT', 'ID', 'CERTIFICATE', 'STATUTORY', 'MEDICAL', 'LETTER', 'OTHER')`),
+    check("hr_documents_status", sql`${t.status} IN ('PENDING_CHECK', 'VERIFIED', 'REJECTED')`),
+    check("hr_documents_checker", sql`${t.checkedBy} IS NULL OR ${t.status} = 'VERIFIED' OR ${t.checkedBy} <> ${t.uploadedBy}`),
+  ],
+);
+
+export type ProbationCheckin = { day: 30 | 60 | 90; due: string; done: boolean; rating: number | null; notes: string | null; by: string | null; at: string | null };
+
+/** A probation period: check-ins at 30, 60 and 90 days, then the HR Manager confirms, extends or ends it. */
+export const Probations = hr.table(
+  "probations",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => Employees.id, { onDelete: "cascade" }),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }).notNull(),
+    checkins: jsonb().$type<ProbationCheckin[]>().notNull(),
+    outcome: text(),
+    outcomeNote: text("outcome_note"),
+    decidedBy: uuid("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    extendedTo: date("extended_to", { mode: "string" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    // One open probation per person.
+    uniqueIndex("hr_probations_open_one").on(t.employeeId).where(sql`${t.outcome} IS NULL`),
+    check("hr_probations_outcome", sql`${t.outcome} IS NULL OR ${t.outcome} IN ('CONFIRMED', 'ENDED')`),
+  ],
+);
+
+/** HR letters (employment, salary, introduction...). The body is stored encrypted: a salary letter states pay. */
+export const HrLetters = hr.table(
+  "letters",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    number: text().unique(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => Employees.id, { onDelete: "cascade" }),
+    type: text().notNull(),
+    addressee: text().notNull(),
+    purpose: text().notNull(),
+    bodyEnc: text("body_enc"),
+    status: text().notNull().default("REQUESTED"),
+    requestedBy: uuid("requested_by").notNull(),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
+    issuedBy: uuid("issued_by"),
+    issuedAt: timestamp("issued_at", { withTimezone: true }),
+    note: text(),
+  },
+  (t) => [
+    index("hr_letters_employee_idx").on(t.employeeId),
+    check("hr_letters_type", sql`${t.type} IN ('EMPLOYMENT', 'SALARY', 'INTRODUCTION', 'SERVICE', 'PROBATION', 'COMPLETION')`),
+    check("hr_letters_status", sql`${t.status} IN ('REQUESTED', 'DRAFT', 'ISSUED', 'DECLINED')`),
+  ],
+);
+
+/** Compliance calendar items marked done (the items themselves are worked out from records and dates). */
+export const ComplianceDone = hr.table("compliance_done", {
+  itemId: text("item_id").primaryKey(),
+  doneBy: uuid("done_by").notNull(),
+  doneAt: timestamp("done_at", { withTimezone: true }).defaultNow().notNull(),
+});
