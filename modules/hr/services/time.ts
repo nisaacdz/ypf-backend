@@ -142,7 +142,7 @@ export async function myTimesheets(v: Viewer) {
 
 /** Everyone's timesheets. HR only: nobody else sees other people's hours. */
 export async function teamTimesheets(v: Viewer) {
-  if (!v.timesheets) throw new ApiError("Only HR sees everyone's timesheets", 403, "FORBIDDEN");
+  if (!v.timesheets && !v.viewAll) throw new ApiError("Only HR sees everyone's timesheets", 403, "FORBIDDEN");
   await syncTimesheets();
   const rows = await tsViews(await dbClient.db.select().from(Timesheets).orderBy(desc(Timesheets.weekStart)).limit(3000));
   return rows.sort((a, b) => b.weekStart.localeCompare(a.weekStart) || a.employeeName.localeCompare(b.employeeName));
@@ -212,7 +212,7 @@ export async function programmes(v: Viewer) {
 
 /** Each person's split and where it comes from, for HR. */
 export async function programmeSplits(v: Viewer) {
-  if (!v.manage) throw new ApiError("Only HR sees programme splits", 403, "FORBIDDEN");
+  if (!v.manage && !v.viewAll) throw new ApiError("Only HR sees programme splits", 403, "FORBIDDEN");
   const [staff, positions, depts, name] = await Promise.all([
     dbClient.db.select().from(Employees).where(and(isNotNull(Employees.constituentId), ne(Employees.status, "TERMINATED"))),
     dbClient.db.select({ id: Positions.id, funding: Positions.funding }).from(Positions),

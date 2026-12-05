@@ -143,6 +143,8 @@ growRouter.post(
       mandatory: z.boolean(),
       validMonths: z.number().int().nullable(),
       description: z.string().max(2000).default(""),
+      link: z.string().max(500).nullable().optional(),
+      content: z.string().max(50000).optional(),
       active: z.boolean().optional(),
     }),
   ),

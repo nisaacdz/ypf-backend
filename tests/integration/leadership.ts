@@ -164,4 +164,23 @@ describe("leadership roles", () => {
     await grant(superCookie, bob.id, "PRESIDENT").expect(200);
     await remove(superCookie, bob.id, "PRESIDENT").expect(200);
   });
+
+  it("lets a super admin also be the president, each role kept apart", async () => {
+    if ((await listLeadership()).PRESIDENT.length) return; // a real president holds the title
+    await grant(superCookie, alice.id, "SUPER_ADMIN").expect(200);
+    await grant(superCookie, alice.id, "PRESIDENT").expect(200);
+    const both = await getConstituentRoles(alice.id);
+    expect(both).toContain("ADMIN.SUPER_ADMIN");
+    expect(both).toContain("MEMBER.president");
+
+    // Stepping down as president leaves them super admin, and the other way round.
+    await remove(superCookie, alice.id, "PRESIDENT").expect(200);
+    expect(await getConstituentRoles(alice.id)).toContain("ADMIN.SUPER_ADMIN");
+    await grant(superCookie, alice.id, "PRESIDENT").expect(200);
+    await remove(superCookie, alice.id, "SUPER_ADMIN").expect(200);
+    const after = await getConstituentRoles(alice.id);
+    expect(after).toContain("MEMBER.president");
+    expect(after).not.toContain("ADMIN.SUPER_ADMIN");
+    await remove(superCookie, alice.id, "PRESIDENT").expect(200);
+  });
 });

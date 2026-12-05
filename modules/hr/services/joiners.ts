@@ -321,8 +321,8 @@ export async function policies(v: Viewer) {
       mandatory: p.mandatory,
       publishedAt: p.publishedAt,
       acknowledgedAt: current.find((a) => a.employeeId === v.employeeId)?.at.toISOString() ?? null,
-      acknowledged: v.manage ? current.filter((a) => live.has(a.employeeId)).length : 0,
-      required: v.manage && p.mandatory ? live.size : 0,
+      acknowledged: v.manage || v.viewAll ? current.filter((a) => live.has(a.employeeId)).length : 0,
+      required: (v.manage || v.viewAll) && p.mandatory ? live.size : 0,
     };
   });
 }
@@ -337,7 +337,7 @@ export async function acknowledge(v: Viewer, policyId: string, actor: Actor, req
 }
 
 export async function policyGaps(v: Viewer) {
-  needManage(v);
+  if (!v.viewAll) needManage(v); // the UMS super admin views, read-only
   const [rows, staff] = await Promise.all([
     dbClient.db.select().from(Policies).where(eq(Policies.mandatory, true)),
     dbClient.db.select({ id: Employees.id, name: Employees.name }).from(Employees).where(inArray(Employees.status, LIVE)).orderBy(asc(Employees.name)),

@@ -84,6 +84,23 @@ describe("oversight roles", () => {
     expect(allows(ums, HrPermissions.RECORDS_MANAGE)).toBe(false);
   });
 
+  it("let the UMS super admin read every app, as in Finance, without changing anything", () => {
+    // People: what an HR auditor views (records, pay, attendance, reports). Case files stay behind break-glass.
+    for (const p of [HrPermissions.RECORDS_READ, HrPermissions.COMPENSATION_READ, HrPermissions.ATTENDANCE_READ, HrPermissions.REPORTS, HrPermissions.SUMMARY_READ]) {
+      expect(allows(ums, p), p).toBe(true);
+    }
+    // Studio: the library and audit trail. Pulse: every read view.
+    expect(allows(ums, StudioPermissions.LIBRARY_READ)).toBe(true);
+    for (const p of [PulsePermissions.HEALTH_READ, PulsePermissions.FINDINGS_READ_ALL, PulsePermissions.ALERTS_READ, PulsePermissions.SUMMARY_READ]) {
+      expect(allows(ums, p), p).toBe(true);
+    }
+    // No permission that changes anything, in any app.
+    const reads = /\.(read|read_all|review)$/;
+    for (const set of [HrPermissions, StudioPermissions, PulsePermissions, FinancePermissions]) {
+      for (const p of Object.values(set).filter((x) => !reads.test(x))) expect(allows(ums, p), p).toBe(false);
+    }
+  });
+
   it("can only be widened by a module with its own permissions", () => {
     expect(() => extendRole(CoreRoles.BOARD_MEMBER, "hr", [FinancePermissions.PAYMENT_RELEASE])).toThrow(/own permissions/);
     expect(() => extendRole(FinanceRoles.AUDITOR, "finance", [FinancePermissions.PAYMENT_RELEASE])).toThrow(/not extensible/);

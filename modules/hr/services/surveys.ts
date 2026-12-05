@@ -22,7 +22,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 type SurveyRow = typeof Surveys.$inferSelect;
 
 const statusOf = (s: SurveyRow, today = todayIso()) => (today < s.opens ? "DRAFT" : today > s.closes ? "CLOSED" : "OPEN") as "DRAFT" | "OPEN" | "CLOSED";
-const seesResults = (v: Viewer) => hasRole(v, HrRoles.MANAGER, HrRoles.OFFICER, HrRoles.EXECUTIVE);
+const seesResults = (v: Viewer) => hasRole(v, HrRoles.MANAGER, HrRoles.OFFICER, HrRoles.EXECUTIVE) || v.viewAll;
 
 export async function surveys(v: Viewer) {
   needStaff(v);

@@ -34,7 +34,7 @@ const openDependants = async (enc: string | null): Promise<Dependant[]> => (enc 
 
 export async function benefits(v: Viewer) {
   needStaff(v);
-  const hr = isHR(v);
+  const hr = isHR(v) || v.viewAll; // the UMS super admin views, read-only
   const seesWelfare = hr || v.pay || isPayroll(v);
   const [catalogue, enrolments, welfare] = await Promise.all([
     dbClient.db.select().from(Benefits).where(eq(Benefits.active, true)).orderBy(Benefits.name),

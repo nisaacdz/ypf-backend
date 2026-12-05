@@ -1001,6 +1001,10 @@ export const Courses = hr.table("courses", {
   mandatory: boolean().notNull().default(false),
   validMonths: integer("valid_months"),
   description: text().notNull().default(""),
+  /** Where to take it: the online course, booking page or reading (https). */
+  link: text(),
+  /** Reading material staff read right in YPF People (plain text, paragraphs). */
+  content: text().notNull().default(""),
   active: boolean().notNull().default(true),
   updatedBy: by("updated_by"),
   updatedAt: updatedAt(),

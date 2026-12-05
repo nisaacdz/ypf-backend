@@ -18,6 +18,7 @@ import { Constituents } from "@/db/schema/core";
 import { Projects } from "@/db/schema/activities";
 import { ApiError } from "@/shared/types";
 import {
+  CoreRoles,
   evaluate,
   isActive,
   getFieldEncryptor,
@@ -87,6 +88,11 @@ export interface Viewer {
   cases: boolean;
   breakGlass: boolean;
   reports: boolean;
+  /**
+   * The UMS super admin: views every People page HR sees, read-only (never
+   * case files). Opens reads only; every change still needs its own right.
+   */
+  viewAll: boolean;
   /** People roles held today (hr.manager, hr.executive, …), for rules tied to a role. */
   roles: string[];
 }
@@ -119,9 +125,10 @@ export async function viewerFor(constituentId: string, legacyRoles: string[] = [
     reports: holds(P.REPORTS),
   };
   const now = new Date();
+  const viewAll = subject.grants.some((g) => g.role === CoreRoles.OVERSIGHT_ADMIN && isActive(g, now)) && v.read;
   const roles = [...new Set(subject.grants.filter((g) => g.role.startsWith("hr.") && isActive(g, now)).map((g) => g.role))];
   const staff = Boolean(me) || holds(P.SELF_SERVICE) || Object.values(v).some((x) => x === true);
-  return { ...v, roles, staff };
+  return { ...v, viewAll, roles, staff };
 }
 
 export function needStaff(v: Viewer) {

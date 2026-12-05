@@ -272,7 +272,7 @@ async function runAndLog(id: string, manual: boolean, actor: Actor, by: string |
 
 export async function automations(v: Viewer) {
   needStaff(v);
-  if (!hasRole(v, HrRoles.MANAGER, HrRoles.OFFICER, HrRoles.PAYROLL_OFFICER, HrRoles.PAYROLL_APPROVER, HrRoles.AUDITOR)) throw new ApiError("Automations are for HR", 403, "FORBIDDEN");
+  if (!hasRole(v, HrRoles.MANAGER, HrRoles.OFFICER, HrRoles.PAYROLL_OFFICER, HrRoles.PAYROLL_APPROVER, HrRoles.AUDITOR) && !v.audit) throw new ApiError("Automations are for HR", 403, "FORBIDDEN");
   const [state, runs] = await Promise.all([dbClient.db.select().from(AutomationRules), dbClient.db.select().from(AutomationRuns).orderBy(desc(AutomationRuns.at)).limit(50)]);
   const s = new Map(state.map((r) => [r.id, r]));
   return {

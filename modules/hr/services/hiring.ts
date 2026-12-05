@@ -56,8 +56,8 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const CONTRACTS = ["PERMANENT", "FIXED", "INTERN", "NSS", "CONSULTANT"];
 
 /** Sees every request to hire and job: HR, recruiters, the executive and the Finance Director. */
-const seesAllHiring = (v: Viewer) => v.recruit || hasRole(v, HrRoles.MANAGER, HrRoles.OFFICER, HrRoles.RECRUITER, HrRoles.EXECUTIVE, HrRoles.PAYROLL_APPROVER);
-const leadership = (v: Viewer) => v.recruit || hasRole(v, HrRoles.EXECUTIVE);
+const seesAllHiring = (v: Viewer) => v.recruit || v.viewAll || hasRole(v, HrRoles.MANAGER, HrRoles.OFFICER, HrRoles.RECRUITER, HrRoles.EXECUTIVE, HrRoles.PAYROLL_APPROVER);
+const leadership = (v: Viewer) => v.recruit || v.viewAll || hasRole(v, HrRoles.EXECUTIVE);
 export function needRecruit(v: Viewer) {
   if (!v.recruit) throw new ApiError("Recruitment is run by HR and recruiters", 403, "FORBIDDEN");
 }
@@ -208,7 +208,7 @@ export async function offerView(o: OfferRow, opts: { candidateName: string; jobT
 }
 
 /** Who may see the offer's pay: recruiters, offer approvers and pay holders. */
-const seesOffers = (v: Viewer) => v.recruit || v.approveOffer || v.pay;
+const seesOffers = (v: Viewer) => v.recruit || v.approveOffer || v.pay || v.viewAll;
 
 // ─── Requests to hire ───────────────────────────────────────────────────────
 
@@ -723,7 +723,7 @@ export async function toggleCheck(v: Viewer, applicationId: string, index: numbe
 
 /** Past candidates worth another look and job-alert sign-ups. */
 export async function talentPool(v: Viewer) {
-  needRecruit(v);
+  if (!v.viewAll) needRecruit(v);
   const [apps, jobsRows, alerts] = await Promise.all([dbClient.db.select().from(JobApplications), dbClient.db.select({ id: Jobs.id, title: Jobs.title, status: Jobs.status }).from(Jobs), dbClient.db.select().from(JobAlerts)]);
   const jobOf = new Map(jobsRows.map((j) => [j.id, j]));
   const reached = ["INTERVIEW", "REFERENCE", "OFFER"];

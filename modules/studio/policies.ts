@@ -135,7 +135,8 @@ export function registerStudioPolicies(): void {
   });
 
   // The board reads the published log, takedowns, AI spend and audit, not the
-  // raw library (it holds photos of children).
+  // raw library (it holds photos of children). The UMS super admin reads what
+  // the Studio auditor does, library included, and can never change anything.
   extendRole(CoreRoles.BOARD_MEMBER, "studio", [P.AUDIT_READ]);
-  extendRole(CoreRoles.OVERSIGHT_ADMIN, "studio", [P.AUDIT_READ]);
+  extendRole(CoreRoles.OVERSIGHT_ADMIN, "studio", [P.LIBRARY_READ, P.AUDIT_READ]);
 }
