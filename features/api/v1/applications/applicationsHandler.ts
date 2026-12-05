@@ -75,6 +75,10 @@ export async function createMembershipApplication({
   await applicationsService.assertCanApplyForMembership({
     email: data.applicantData.email,
   });
+  await applicationsService.assertPreferencesOpen(
+    data.preferredChapterId,
+    data.preferredCommitteeId,
+  );
 
   const [passportPhoto, resume, nationalId] = await Promise.all([
     fileUtils
@@ -92,7 +96,7 @@ export async function createMembershipApplication({
       : null,
   ]);
 
-  let { applicantData, ...applicationData } = data;
+  const { applicantData, ...applicationData } = data;
 
   const application = await applicationsService.createMembershipApplication({
     ...applicationData,
