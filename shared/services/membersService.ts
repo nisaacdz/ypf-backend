@@ -42,7 +42,8 @@ export async function getMembers(
     .select({
       constituentId: schema.Members.constituentId,
       titleName: schema.MemberTitles.title,
-      rn: sql<number>`row_number() OVER (PARTITION BY ${schema.Members.constituentId} ORDER BY ${schema.MemberTitles._level} ASC)`.as(
+      // The president title always wins; a committee chair can share its level.
+      rn: sql<number>`row_number() OVER (PARTITION BY ${schema.Members.constituentId} ORDER BY (${schema.MemberTitles.alias} = 'president' AND ${schema.MemberTitles.chapterId} IS NULL AND ${schema.MemberTitles.committeeId} IS NULL) DESC, ${schema.MemberTitles._level} ASC)`.as(
         "title_rn",
       ),
     })

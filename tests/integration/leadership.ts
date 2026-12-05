@@ -19,6 +19,8 @@ import { encodeData } from "@/shared/utils/jwt";
 import { createSession, invalidateSessionCache, markMfaVerified } from "@/modules/core/identity/sessions";
 import { getConstituentRoles } from "@/shared/services/usersService";
 import { listLeadership } from "@/shared/services/leadershipService";
+import { getMembers } from "@/shared/services/membersService";
+import { GetMembersQuerySchema } from "@/features/api/v1/members/schemas";
 
 const tag = randomUUID().slice(0, 8);
 const made: string[] = [];
@@ -182,5 +184,22 @@ describe("leadership roles", () => {
     expect(after).toContain("MEMBER.president");
     expect(after).not.toContain("ADMIN.SUPER_ADMIN");
     await remove(superCookie, alice.id, "PRESIDENT").expect(200);
+  });
+
+  it("shows the president as President in the members list, ahead of a chair at the same level", async () => {
+    if ((await listLeadership()).PRESIDENT.length) return; // a real president holds the title
+    const [committee] = await dbClient.db.insert(schema.Committees).values({ name: `Lead committee ${tag}`, alias: `lead_${tag}` }).returning();
+    try {
+      const [chair] = await dbClient.db.insert(schema.MemberTitles).values({ title: "Chair", alias: "committeechair", _level: 0, committeeId: committee.id }).returning();
+      const [m] = await dbClient.db.select({ id: schema.Members.id }).from(schema.Members).where(eq(schema.Members.constituentId, alice.id));
+      await dbClient.db.insert(schema.MemberTitlesAssignments).values({ memberId: m.id, titleId: chair.id, startedAt: new Date(Date.now() - 60_000) });
+      await grant(superCookie, alice.id, "PRESIDENT").expect(200);
+
+      const list = await getMembers(GetMembersQuerySchema.parse({ search: `alice${tag}` }));
+      expect(list.items.find((x) => x.constituentId === alice.id)?.title).toBe("President");
+      await remove(superCookie, alice.id, "PRESIDENT").expect(200);
+    } finally {
+      await dbClient.db.delete(schema.Committees).where(eq(schema.Committees.id, committee.id));
+    }
   });
 });
