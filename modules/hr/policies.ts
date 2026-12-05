@@ -26,6 +26,7 @@ import {
   extendRole,
   notCreator,
   notPriorActor,
+  requireApprovalPin,
 } from "@/modules/core/public";
 
 let registered = false;
@@ -35,6 +36,7 @@ export const HrPermissions = {
   CLOCK_SELF: "hr.clock.self",
   RECORDS_READ: "hr.records.read",
   RECORDS_MANAGE: "hr.records.manage",
+  JOB_CHANGE_APPROVE: "hr.job_change.approve",
   COMPENSATION_READ: "hr.compensation.read",
   TIMESHEETS_APPROVE: "hr.timesheets.approve",
   ATTENDANCE_READ: "hr.attendance.read",
@@ -98,12 +100,21 @@ const READ = [HrPermissions.RECORDS_READ, HrPermissions.REPORTS];
 export function registerHrPolicies(): void {
   if (registered) return;
   registered = true;
+  // People approvals are confirmed with the person's approval PIN, as in Finance.
+  requireApprovalPin("hr");
 
   const P = HrPermissions;
   definePermission({ key: P.SELF_SERVICE, module: "hr", description: "Use self-service: your own profile, payslips, leave and documents" });
   definePermission({ key: P.CLOCK_SELF, module: "hr", description: "Clock in and out from any YPF app, and see your own days" });
   definePermission({ key: P.RECORDS_READ, module: "hr", description: "View employee records (not pay or cases)" });
   definePermission({ key: P.RECORDS_MANAGE, module: "hr", description: "Create and change employee records, contracts and job changes" });
+  definePermission({
+    key: P.JOB_CHANGE_APPROVE,
+    module: "hr",
+    description: "Approve promotions, pay changes, transfers and renewals (never one you proposed)",
+    rules: [notCreator()],
+    stepUp: true,
+  });
   definePermission({
     key: P.COMPENSATION_READ,
     module: "hr",
@@ -176,7 +187,7 @@ export function registerHrPolicies(): void {
     module: "hr",
     label: "HR Manager",
     permissions: [
-      P.RECORDS_READ, P.RECORDS_MANAGE, P.COMPENSATION_READ, P.TIMESHEETS_APPROVE, P.ATTENDANCE_READ, P.ATTENDANCE_MANAGE, P.RECRUIT,
+      P.RECORDS_READ, P.RECORDS_MANAGE, P.JOB_CHANGE_APPROVE, P.COMPENSATION_READ, P.TIMESHEETS_APPROVE, P.ATTENDANCE_READ, P.ATTENDANCE_MANAGE, P.RECRUIT,
       P.REQUISITION_APPROVE, P.OFFER_APPROVE, P.PAYROLL_APPROVE_HR, P.CASES_MANAGE,
       P.CASES_BREAK_GLASS_APPROVE, P.SETTINGS, P.REPORTS, P.SUMMARY_READ, P.AUDIT_READ, P.ROLES_REQUEST,
     ],

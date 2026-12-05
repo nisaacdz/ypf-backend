@@ -41,6 +41,7 @@ import {
   siteDto,
   updatePolicy,
 } from "../../services/clock";
+import recordsRouter from "./records";
 
 const hrRouter = Router();
 hrRouter.use(authenticate);
@@ -210,5 +211,8 @@ hrRouter.patch(
   ),
   wrap(async (req, res) => ok(res, await updatePolicy(userActor(req), req.Body, requestContextFrom(req)), 200, "Rules saved")),
 );
+
+// Staff records: see ./records.ts for the routes.
+hrRouter.use(recordsRouter);
 
 export default hrRouter;

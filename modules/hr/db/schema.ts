@@ -18,7 +18,9 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgSchema,
+  type AnyPgColumn,
   text,
   timestamp,
   uniqueIndex,
@@ -124,3 +126,163 @@ export const ClockEntries = hr.table(
     check("clock_entries_out_after_in", sql`${t.clockOutAt} IS NULL OR ${t.clockOutAt} >= ${t.clockInAt}`),
   ],
 );
+
+// ─── Staff records (People release 1) ──────────────────────────────────────
+//
+// Restricted data (date of birth, Ghana Card, SSNIT and TIN numbers, salary,
+// allowances, bank and MoMo numbers) is never stored in plain text: each group
+// is a JSON object encrypted with core field encryption (`*_enc` columns,
+// contexts "hr.employees.personal" / ".pay" / ".bank"). Pay changes only through
+// an approved job change; bank changes are checked by someone else and wait.
+
+const pay = (name: string) => numeric(name, { precision: 14, scale: 2 });
+const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
+const updatedAt = () => timestamp("updated_at", { withTimezone: true }).defaultNow().notNull();
+const by = (name: string) => uuid(name).references(() => Constituents.id, { onDelete: "set null" });
+
+export const Departments = hr.table("departments", {
+  id: uuid().defaultRandom().primaryKey(),
+  name: text().notNull(),
+  headEmployeeId: uuid("head_employee_id").references((): AnyPgColumn => Employees.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("uq_departments_name").on(sql`lower(${t.name})`)]);
+
+/** Salary bands. Amounts are monthly GHS. */
+export const Grades = hr.table("grades", {
+  id: uuid().defaultRandom().primaryKey(),
+  code: text().notNull(),
+  name: text().notNull(),
+  min: pay("min").notNull(),
+  mid: pay("mid").notNull(),
+  max: pay("max").notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  uniqueIndex("uq_grades_code").on(t.code),
+  check("grades_band_order", sql`${t.min} >= 0 AND ${t.min} <= ${t.mid} AND ${t.mid} <= ${t.max}`),
+]);
+
+export type FundingSplit = { projectId: string | null; pct: number }[];
+
+export const Positions = hr.table("positions", {
+  id: uuid().defaultRandom().primaryKey(),
+  title: text().notNull(),
+  departmentId: uuid("department_id").notNull().references(() => Departments.id, { onDelete: "restrict" }),
+  gradeId: uuid("grade_id").notNull().references(() => Grades.id, { onDelete: "restrict" }),
+  reportsToPositionId: uuid("reports_to_position_id").references((): AnyPgColumn => Positions.id, { onDelete: "set null" }),
+  status: text().notNull().default("VACANT"),
+  /** Who pays for it: programme ids with percentages adding to 100. */
+  funding: jsonb().$type<FundingSplit>().notNull().default([{ projectId: null, pct: 100 }]),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  check("positions_status", sql`${t.status} IN ('FILLED', 'VACANT', 'FROZEN')`),
+  check("positions_not_own_manager", sql`${t.reportsToPositionId} IS NULL OR ${t.reportsToPositionId} <> ${t.id}`),
+]);
+
+export type EmergencyContact = { name: string; relation: string; phone: string };
+
+export const Employees = hr.table("employees", {
+  id: uuid().defaultRandom().primaryKey(),
+  employeeNo: text("employee_no").notNull(),
+  /** Their YPF login (shared with the UMS and Finance); null until they have one. */
+  constituentId: uuid("constituent_id").references(() => Constituents.id, { onDelete: "restrict" }),
+  name: text().notNull(),
+  title: text().notNull(),
+  positionId: uuid("position_id").references(() => Positions.id, { onDelete: "set null" }),
+  departmentId: uuid("department_id").notNull().references(() => Departments.id, { onDelete: "restrict" }),
+  managerId: uuid("manager_id").references((): AnyPgColumn => Employees.id, { onDelete: "set null" }),
+  status: text().notNull().default("ACTIVE"),
+  contractType: text("contract_type").notNull(),
+  hireDate: date("hire_date").notNull(),
+  contractEnd: date("contract_end"),
+  probationEnd: date("probation_end"),
+  terminationDate: date("termination_date"),
+  email: text().notNull(),
+  phone: text().notNull().default(""),
+  location: text().notNull().default("Accra"),
+  payGroup: text("pay_group").notNull().default("STAFF"),
+  /** HR's standing split of this person's hours across programmes; falls back to the position's funding. */
+  programmeSplit: jsonb("programme_split").$type<FundingSplit>(),
+  emergencyContact: jsonb("emergency_contact").$type<EmergencyContact>().notNull().default({ name: "", relation: "", phone: "" }),
+  /** Encrypted { dob, ghanaCard, ssnitNo, tin }. */
+  personalEnc: text("personal_enc"),
+  /** Encrypted { basic, allowances: [{ code, amount }] }. */
+  payEnc: text("pay_enc"),
+  /** Encrypted { kind, provider, accountName, number }; masked copy and active date in the clear. */
+  bankEnc: text("bank_enc"),
+  bankMasked: text("bank_masked"),
+  bankActiveFrom: timestamp("bank_active_from", { withTimezone: true }),
+  /** Blind index of the account number, to spot two people paid into one account. */
+  bankBidx: text("bank_bidx"),
+  createdBy: by("created_by"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [
+  uniqueIndex("uq_employees_no").on(t.employeeNo),
+  uniqueIndex("uq_employees_login").on(t.constituentId),
+  index("idx_employees_manager").on(t.managerId),
+  index("idx_employees_bank_bidx").on(t.bankBidx),
+  check("employees_status", sql`${t.status} IN ('PRE_HIRE', 'ACTIVE', 'ON_LEAVE', 'NOTICE', 'TERMINATED')`),
+  check("employees_contract_type", sql`${t.contractType} IN ('PERMANENT', 'FIXED', 'INTERN', 'NSS', 'CONSULTANT')`),
+  check("employees_pay_group", sql`${t.payGroup} IN ('STAFF', 'INTERN_NSS')`),
+  check("employees_not_own_manager", sql`${t.managerId} IS NULL OR ${t.managerId} <> ${t.id}`),
+]);
+
+/** Promotions, pay changes, transfers and renewals: never edited directly, always approved. */
+export const JobChanges = hr.table("job_changes", {
+  id: uuid().defaultRandom().primaryKey(),
+  employeeId: uuid("employee_id").notNull().references(() => Employees.id, { onDelete: "cascade" }),
+  type: text().notNull(),
+  /** Title, grade and contract end before and after. Pay is never here: see pay_enc. */
+  fromValues: jsonb("from_values").$type<Record<string, string>>().notNull(),
+  toValues: jsonb("to_values").$type<Record<string, string>>().notNull(),
+  /** Encrypted { from, to } basic salary, when the change touches pay. */
+  payEnc: text("pay_enc"),
+  effectiveDate: date("effective_date").notNull(),
+  reason: text().notNull(),
+  requestedBy: uuid("requested_by").notNull().references(() => Constituents.id, { onDelete: "restrict" }),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
+  status: text().notNull().default("PENDING"),
+  decidedBy: by("decided_by"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  comment: text(),
+}, (t) => [
+  index("idx_job_changes_employee").on(t.employeeId),
+  check("job_changes_type", sql`${t.type} IN ('PROMOTION', 'PAY_CHANGE', 'TRANSFER', 'CONTRACT_RENEWAL')`),
+  check("job_changes_status", sql`${t.status} IN ('PENDING', 'APPROVED', 'REJECTED')`),
+  check("job_changes_no_self_decision", sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.requestedBy}`),
+]);
+
+/** Salary account changes: someone else checks them, then pay waits (default 48 hours). */
+export const BankChanges = hr.table("bank_changes", {
+  id: uuid().defaultRandom().primaryKey(),
+  employeeId: uuid("employee_id").notNull().references(() => Employees.id, { onDelete: "cascade" }),
+  kind: text().notNull(),
+  provider: text().notNull(),
+  accountName: text("account_name").notNull(),
+  numberEnc: text("number_enc").notNull(),
+  numberMasked: text("number_masked").notNull(),
+  numberBidx: text("number_bidx").notNull(),
+  flags: jsonb().$type<string[]>().notNull().default([]),
+  status: text().notNull().default("PENDING"),
+  requestedBy: uuid("requested_by").notNull().references(() => Constituents.id, { onDelete: "restrict" }),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
+  decidedBy: by("decided_by"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  note: text(),
+}, (t) => [
+  uniqueIndex("uq_bank_changes_one_pending").on(t.employeeId).where(sql`status = 'PENDING'`),
+  check("bank_changes_kind", sql`${t.kind} IN ('BANK', 'MOMO')`),
+  check("bank_changes_status", sql`${t.status} IN ('PENDING', 'APPROVED', 'REJECTED')`),
+  check("bank_changes_no_self_decision", sql`${t.decidedBy} IS NULL OR ${t.decidedBy} <> ${t.requestedBy}`),
+]);
+
+/** People settings (organisation, approvals, security, assistant). Exactly one row (id = 1). */
+export const PeopleSettings = hr.table("settings", {
+  id: integer().primaryKey().default(1),
+  value: jsonb().$type<Record<string, Record<string, unknown>>>().notNull().default({}),
+  updatedBy: by("updated_by"),
+  updatedAt: updatedAt(),
+}, (t) => [check("settings_single_row", sql`${t.id} = 1`)]);
