@@ -47,6 +47,7 @@ import { POSTING_ACCOUNTS } from "../domain/coaTemplate";
 import { fromUnits, normalise, sum, toUnits } from "../domain/money";
 import { withholdingTax } from "../domain/payables";
 import { FinanceWorkflows } from "../policies";
+import { documentNotes } from "./documents";
 import { getPayoutRail, type TransferStatus } from "../providers/payouts";
 import { accountIdByCode, cashTarget } from "./cash";
 import { postSystemJournal, reverseJournal } from "./journals";
@@ -420,6 +421,36 @@ async function conflictedPeople(tx: Tx, batch: BatchRow, voucherIds: string[]): 
     }
   }
   return people;
+}
+
+/** Whether this person prepared or approved part of the batch (so can't release it). */
+export async function isConflictedForBatch(batchId: string, constituentId: string): Promise<boolean> {
+  const [batch] = await dbClient.db.select().from(PaymentBatches).where(eq(PaymentBatches.id, batchId));
+  if (!batch) return false;
+  const payments = await dbClient.db.select({ voucherId: Payments.voucherId }).from(Payments).where(eq(Payments.batchId, batchId));
+  return (await conflictedPeople(dbClient.db as unknown as Tx, batch, payments.map((p) => p.voucherId))).has(constituentId);
+}
+
+/**
+ * What's still free to put on a payment voucher, per bill: the total less
+ * what's paid and what other live vouchers already cover.
+ */
+export async function freeToPay(billIds: string[], db: DbOrTx = dbClient.db): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (billIds.length === 0) return out;
+  const bills = await db.select().from(Bills).where(inArray(Bills.id, billIds));
+  const reserved = await db
+    .select({ billId: PaymentVoucherItems.billId, gross: sql<string>`sum(${PaymentVoucherItems.gross})::text` })
+    .from(PaymentVoucherItems)
+    .innerJoin(PaymentVouchers, eq(PaymentVoucherItems.voucherId, PaymentVouchers.id))
+    .where(and(inArray(PaymentVoucherItems.billId, billIds), inArray(PaymentVouchers.status, [...LIVE_VOUCHER])))
+    .groupBy(PaymentVoucherItems.billId);
+  const r = new Map(reserved.map((x) => [x.billId, toUnits(normalise(x.gross))]));
+  for (const b of bills) {
+    const free = PAYABLE_BILL.includes(b.status) ? toUnits(normalise(b.total)) - toUnits(normalise(b.amountPaid)) - (r.get(b.id) ?? 0n) : 0n;
+    out.set(b.id, fromUnits(free > 0n ? free : 0n));
+  }
+  return out;
 }
 
 /** Why a queued payment must not go out now, or null if it can. */
@@ -850,8 +881,10 @@ export async function getVoucher(id: string) {
     .innerJoin(Bills, eq(PaymentVoucherItems.billId, Bills.id))
     .where(eq(PaymentVoucherItems.voucherId, id));
   const payments = await dbClient.db.select().from(Payments).where(eq(Payments.voucherId, id)).orderBy(desc(Payments.createdAt));
+  const notes = await documentNotes(FinanceWorkflows.PAYMENT_VOUCHER, id, v.v.status);
   return {
     ...v.v,
+    ...notes,
     vendorName: v.vendorName,
     gross: normalise(v.v.gross),
     wht: normalise(v.v.wht),
@@ -863,6 +896,37 @@ export async function getVoucher(id: string) {
 
 export function publicPayment(p: PaymentRow) {
   return { ...p, amount: normalise(p.amount) };
+}
+
+/**
+ * A supplier's bills and payments: what's owed now and what was paid to them
+ * this calendar year (successful payments, net of withholding tax).
+ */
+export async function vendorHistory(entityId: string, vendorId: string, year = new Date().getUTCFullYear()) {
+  const bills = await dbClient.db
+    .select({ bill: Bills, vendorName: Vendors.legalName })
+    .from(Bills)
+    .innerJoin(Vendors, eq(Bills.vendorId, Vendors.id))
+    .where(and(eq(Bills.entityId, entityId), eq(Bills.vendorId, vendorId)))
+    .orderBy(desc(Bills.createdAt))
+    .limit(500);
+  const payments = await dbClient.db
+    .select({ p: Payments, voucherNumber: PaymentVouchers.number, batchNumber: PaymentBatches.number, vendorName: Vendors.legalName })
+    .from(Payments)
+    .innerJoin(PaymentVouchers, eq(Payments.voucherId, PaymentVouchers.id))
+    .innerJoin(PaymentBatches, eq(Payments.batchId, PaymentBatches.id))
+    .innerJoin(Vendors, eq(Payments.vendorId, Vendors.id))
+    .where(and(eq(Payments.entityId, entityId), eq(Payments.vendorId, vendorId)))
+    .orderBy(desc(Payments.createdAt))
+    .limit(500);
+  const owed = bills.filter((b) => PAYABLE_BILL.includes(b.bill.status)).reduce((a, b) => a + toUnits(normalise(b.bill.total)) - toUnits(normalise(b.bill.amountPaid)), 0n);
+  const paid = payments.filter((p) => p.p.status === "SUCCESS" && p.p.completedAt && p.p.completedAt.getUTCFullYear() === year).reduce((a, p) => a + toUnits(normalise(p.p.amount)), 0n);
+  return {
+    bills: bills.map((b) => ({ ...b.bill, vendorName: b.vendorName, total: normalise(b.bill.total), whtAmount: normalise(b.bill.whtAmount), amountPaid: normalise(b.bill.amountPaid) })),
+    payments: payments.map((r) => ({ ...publicPayment(r.p), voucherNumber: r.voucherNumber, batchNumber: r.batchNumber, vendorName: r.vendorName, date: r.p.completedAt?.toISOString() ?? null })),
+    owed: fromUnits(owed),
+    paidThisYear: fromUnits(paid),
+  };
 }
 
 export async function listVouchers(filters: { entityId: string; status?: string; vendorId?: string; limit?: number }) {

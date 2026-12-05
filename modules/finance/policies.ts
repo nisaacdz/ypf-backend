@@ -21,6 +21,13 @@ export const FinancePermissions = {
   BUDGET_READ: "finance.budget.read",
   BUDGET_MANAGE: "finance.budget.manage",
   BUDGET_APPROVE: "finance.budget.approve",
+  /** Approve moving money between lines of the live budget (Finance Director). */
+  BUDGET_MOVE_APPROVE: "finance.budget.move.approve",
+  /** Change the organisation's Finance settings and policies (Finance Director). */
+  SETTINGS_MANAGE: "finance.settings.manage",
+  /** Read Finance's audit trail. */
+  AUDIT_READ: "finance.audit.read",
+  OVERSIGHT_REVIEW: "finance.oversight.review",
   SPEND_READ: "finance.spend.read",
   SPEND_APPROVE: "finance.spend.approve",
   SPEND_APPROVE_FD: "finance.spend.approve_fd",
@@ -45,6 +52,9 @@ export const FinancePermissions = {
   PAYMENT_RELEASE: "finance.payment.release",
   PAYOUTS_FREEZE: "finance.payouts.freeze",
   INCOME_RECORD: "finance.income.record",
+  CASH_TRANSFER: "finance.cash.transfer",
+  BANK_RECORD: "finance.bank.record",
+  BANK_REVIEW: "finance.bank.review",
   GRANT_READ: "finance.grant.read",
   GRANT_MANAGE: "finance.grant.manage",
   ROLES_REQUEST: "finance.roles.request",
@@ -75,6 +85,7 @@ const READ_ALL = [
   FinancePermissions.BILL_READ,
   FinancePermissions.PAYMENT_READ,
   FinancePermissions.GRANT_READ,
+  FinancePermissions.AUDIT_READ,
 ];
 
 export const FinanceWorkflows = {
@@ -255,6 +266,10 @@ export function registerFinancePolicies(): void {
 
   definePermission({ key: P.BUDGET_READ, module: "finance", description: "View budgets and budget-vs-actual" });
   definePermission({ key: P.BUDGET_MANAGE, module: "finance", description: "Draft and submit budgets" });
+  definePermission({ key: P.SETTINGS_MANAGE, module: "finance", description: "Change Finance settings and policies (thresholds, payment rules, receipts)", stepUp: true });
+  definePermission({ key: P.AUDIT_READ, module: "finance", description: "Read Finance's audit trail and check it hasn't been tampered with" });
+  definePermission({ key: P.OVERSIGHT_REVIEW, module: "finance", description: "Mark Finance's actions reviewed and ask Finance about them (board and UMS super admin)" });
+  definePermission({ key: P.BUDGET_MOVE_APPROVE, module: "finance", description: "Approve moving money between lines of the live budget", stepUp: true });
   definePermission({ key: P.BUDGET_APPROVE, module: "finance", description: "Give final approval to a budget", rules: [notCreator()] });
   definePermission({ key: P.SPEND_READ, module: "finance", description: "View everyone's spend requests" });
   definePermission({
@@ -290,6 +305,9 @@ export function registerFinancePolicies(): void {
     stepUp: true,
   });
   definePermission({ key: P.PAYOUTS_FREEZE, module: "finance", description: "Emergency stop: freeze all outgoing payments", stepUp: true });
+  definePermission({ key: P.CASH_TRANSFER, module: "finance", description: "Move money between the bank, MoMo and Paystack, and pay withholding tax to GRA", stepUp: true });
+  definePermission({ key: P.BANK_RECORD, module: "finance", description: "Record bank charges, interest and deposits, and prepare bank reconciliations" });
+  definePermission({ key: P.BANK_REVIEW, module: "finance", description: "Sign off a bank reconciliation someone else prepared", stepUp: true });
 
   definePermission({ key: P.INCOME_RECORD, module: "finance", description: "Record money received outside Paystack: cash and MoMo donations, dues, shop sales, banking cash" });
   definePermission({ key: P.GRANT_READ, module: "finance", description: "View grants, what each donor gave, spent and has left, and donor reports" });
@@ -306,7 +324,7 @@ export function registerFinancePolicies(): void {
     module: "finance",
     label: "Finance Director",
     permissions: Object.values(P).filter(
-      (p) => p !== P.SPEND_APPROVE_EXECUTIVE && p !== P.SPEND_APPROVE_BOARD && p !== P.BUDGET_APPROVE && p !== P.SPEND_APPROVE,
+      (p) => p !== P.SPEND_APPROVE_EXECUTIVE && p !== P.SPEND_APPROVE_BOARD && p !== P.BUDGET_APPROVE && p !== P.SPEND_APPROVE && p !== P.OVERSIGHT_REVIEW,
     ),
     scopeTypes: [...scopes],
     sensitive: true,
@@ -315,14 +333,14 @@ export function registerFinancePolicies(): void {
     key: FinanceRoles.ACCOUNTANT,
     module: "finance",
     label: "Accountant / Finance Officer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.VENDOR_MANAGE, P.BILL_READ, P.BILL_MANAGE, P.PAYMENT_READ, P.PAYMENT_PREPARE, P.INCOME_RECORD, P.GRANT_READ, P.GRANT_MANAGE],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.JOURNAL_CREATE, P.REPORT_READ, P.LEDGER_SYNC, P.BUDGET_READ, P.BUDGET_MANAGE, P.SPEND_READ, P.CLAIM_READ, P.ADVANCE_READ, P.VENDOR_READ, P.VENDOR_MANAGE, P.BILL_READ, P.BILL_MANAGE, P.PAYMENT_READ, P.PAYMENT_PREPARE, P.INCOME_RECORD, P.GRANT_READ, P.GRANT_MANAGE, P.BANK_RECORD, P.BANK_REVIEW],
     scopeTypes: [...scopes],
   });
   defineRole({
     key: FinanceRoles.TREASURER,
     module: "finance",
     label: "Treasurer",
-    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP, P.VENDOR_READ, P.VENDOR_VERIFY, P.VENDOR_BANK_APPROVE, P.BILL_READ, P.PAYMENT_READ, P.PAYMENT_RELEASE, P.PAYOUTS_FREEZE, P.INCOME_RECORD, P.GRANT_READ],
+    permissions: [P.COA_READ, P.JOURNAL_READ, P.REPORT_READ, P.BUDGET_READ, P.SPEND_READ, P.CLAIM_READ, P.CLAIM_PAY, P.ADVANCE_READ, P.ADVANCE_CASH, P.PETTY_CASH_TOPUP, P.VENDOR_READ, P.VENDOR_VERIFY, P.VENDOR_BANK_APPROVE, P.BILL_READ, P.PAYMENT_READ, P.PAYMENT_RELEASE, P.PAYOUTS_FREEZE, P.INCOME_RECORD, P.GRANT_READ, P.CASH_TRANSFER, P.BANK_RECORD, P.BANK_REVIEW],
     scopeTypes: [...scopes],
   });
   defineRole({
@@ -376,15 +394,15 @@ export function registerFinancePolicies(): void {
   });
 
   // The oversight roles read everything in Finance and never act on it.
-  extendRole(CoreRoles.OVERSIGHT_ADMIN, "finance", READ_ALL);
-  extendRole(CoreRoles.BOARD_MEMBER, "finance", READ_ALL);
+  extendRole(CoreRoles.OVERSIGHT_ADMIN, "finance", [...READ_ALL, P.OVERSIGHT_REVIEW]);
+  extendRole(CoreRoles.BOARD_MEMBER, "finance", [...READ_ALL, P.OVERSIGHT_REVIEW]);
 
-  defineWorkflow({ docType: FinanceWorkflows.SPEND_REQUEST, module: "finance", label: "Spend request", resourceType: "spend_request" });
-  defineWorkflow({ docType: FinanceWorkflows.BUDGET, module: "finance", label: "Budget", resourceType: "budget" });
-  defineWorkflow({ docType: FinanceWorkflows.EXPENSE_CLAIM, module: "finance", label: "Expense claim", resourceType: "expense_claim" });
-  defineWorkflow({ docType: FinanceWorkflows.CASH_ADVANCE, module: "finance", label: "Cash advance", resourceType: "cash_advance" });
-  defineWorkflow({ docType: FinanceWorkflows.BILL, module: "finance", label: "Supplier bill", resourceType: "bill" });
-  defineWorkflow({ docType: FinanceWorkflows.PAYMENT_VOUCHER, module: "finance", label: "Payment voucher", resourceType: "payment_voucher" });
+  defineWorkflow({ docType: FinanceWorkflows.SPEND_REQUEST, module: "finance", label: "Spend request", resourceType: "spend_request", withdrawInModule: true });
+  defineWorkflow({ docType: FinanceWorkflows.BUDGET, module: "finance", label: "Budget", resourceType: "budget", withdrawInModule: true });
+  defineWorkflow({ docType: FinanceWorkflows.EXPENSE_CLAIM, module: "finance", label: "Expense claim", resourceType: "expense_claim", withdrawInModule: true });
+  defineWorkflow({ docType: FinanceWorkflows.CASH_ADVANCE, module: "finance", label: "Cash advance", resourceType: "cash_advance", withdrawInModule: true });
+  defineWorkflow({ docType: FinanceWorkflows.BILL, module: "finance", label: "Supplier bill", resourceType: "bill", withdrawInModule: true });
+  defineWorkflow({ docType: FinanceWorkflows.PAYMENT_VOUCHER, module: "finance", label: "Payment voucher", resourceType: "payment_voucher", withdrawInModule: true });
 
   // Whoever enters suppliers and bills shouldn't also approve payment details
   // or release payments.
@@ -399,5 +417,6 @@ export function registerFinancePolicies(): void {
     module: "finance",
     label: "Manual journal",
     resourceType: "journal_entry",
+    withdrawInModule: true,
   });
 }

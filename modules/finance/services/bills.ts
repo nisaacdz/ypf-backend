@@ -37,9 +37,11 @@ import { fromUnits, isMoney, normalise, sum, toUnits } from "../domain/money";
 import { withholdingTax } from "../domain/payables";
 import { FinanceWorkflows } from "../policies";
 import { checkAvailability, fiscalYearFor, lockBudget, type AvailabilityResult } from "./availability";
+import { withDefaultFund } from "./accounts";
 import { accountIdByCode } from "./cash";
 import { allocate, consume, openCommitmentsFor } from "./commitmentCoverage";
 import { postSystemJournal } from "./journals";
+import { documentNotes } from "./documents";
 import { getEntityById } from "./setup";
 import { approvalScope } from "./spendRequests";
 import { whtCodeFor } from "./taxes";
@@ -105,6 +107,7 @@ async function validateInput(db: Tx | typeof dbClient.db, entityId: string, inpu
   if (input.documentReceiptId) {
     const [r] = await db.select().from(Receipts).where(eq(Receipts.id, input.documentReceiptId));
     if (!r || r.entityId !== entityId) throw new ApiError("Invoice file not found", 404);
+    if (r.purpose !== "RECEIPT") throw new ApiError("Upload the supplier's invoice itself, not an attachment", 422, "INVALID_BILL");
   }
   return vendor;
 }
@@ -138,6 +141,7 @@ export async function createBill(entityId: string, input: BillInput, actor: Acto
   const entity = await getEntityById(entityId);
   return dbClient.db
     .transaction(async (tx) => {
+      input = { ...input, lines: await withDefaultFund(tx, entityId, input.lines) };
       const vendor = await validateInput(tx, entityId, input);
       const total = sum(input.lines.map((l) => l.amount));
       const wht = await expectedWht(tx, entityId, vendor.whtCategory, input.invoiceDate, total);
@@ -181,6 +185,7 @@ export async function updateBill(id: string, input: BillInput, actor: Actor, req
       const b = await lockBill(tx, id);
       if (b.status !== "DRAFT") throw new ApiError("Only drafts can be edited", 409, "NOT_DRAFT");
       if (b.createdBy !== by) throw new ApiError("Only the person who entered this bill can edit it", 403);
+      input = { ...input, lines: await withDefaultFund(tx, b.entityId, input.lines) };
       const vendor = await validateInput(tx, b.entityId, input);
       const total = sum(input.lines.map((l) => l.amount));
       const wht = await expectedWht(tx, b.entityId, vendor.whtCategory, input.invoiceDate, total);
@@ -406,6 +411,10 @@ export async function getBill(id: string) {
     .innerJoin(Accounts, eq(BillLines.accountId, Accounts.id))
     .where(eq(BillLines.billId, id))
     .orderBy(asc(BillLines.lineNo));
+  const [[file], notes] = await Promise.all([
+    b.bill.documentReceiptId ? dbClient.db.select({ id: Receipts.id, fileName: Receipts.fileName }).from(Receipts).where(eq(Receipts.id, b.bill.documentReceiptId)) : Promise.resolve([]),
+    documentNotes(FinanceWorkflows.BILL, id, b.bill.status),
+  ]);
   const total = normalise(b.bill.total);
   const wht = normalise(b.bill.whtAmount);
   return {
@@ -414,7 +423,10 @@ export async function getBill(id: string) {
     total,
     whtAmount: wht,
     netPayable: fromUnits(toUnits(total) - toUnits(wht)),
+    amountPaid: normalise(b.bill.amountPaid),
     outstanding: outstanding(b.bill),
+    invoiceFile: file ? { id: file.id, fileName: file.fileName ?? "invoice" } : null,
+    ...notes,
     lines: lines.map((l) => ({ ...l.line, amount: normalise(l.line.amount), accountCode: l.code, accountName: l.name })),
   };
 }

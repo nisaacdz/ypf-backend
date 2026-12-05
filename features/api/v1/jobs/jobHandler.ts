@@ -79,7 +79,7 @@ export async function listJobs(
 
 export async function getJob(req: Request, res: Response, next: NextFunction) {
   try {
-    const { jobId } = req.params;
+    const jobId = String(req.params.jobId);
     const { queue } = req.query;
 
     // Validate queue name for getJobById operation
@@ -112,7 +112,7 @@ export async function retryJob(
   next: NextFunction,
 ) {
   try {
-    const { jobId } = req.params;
+    const jobId = String(req.params.jobId);
     const { queue } = req.query;
 
     // Validate queue name for resume operation
@@ -139,7 +139,7 @@ export async function cancelJob(
   next: NextFunction,
 ) {
   try {
-    const { jobId } = req.params;
+    const jobId = String(req.params.jobId);
     const { queue } = req.query;
 
     // Validate queue name for cancel operation

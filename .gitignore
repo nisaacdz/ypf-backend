@@ -22,3 +22,5 @@ temp/
 .vscode
 
 .env
+# Local document uploads in development (shared/utils/files.ts)
+storage/

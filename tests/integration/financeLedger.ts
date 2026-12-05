@@ -254,7 +254,7 @@ describe("finance ledger", () => {
     expect(giftLines.every((l) => l.fundId === fundGen)).toBe(true);
 
     const cashLines = (await getJournal((await bySource(cash.id))[0].id))!.lines;
-    expect(cashLines.map((l) => l.accountCode)).toEqual(["1101", "4110"]);
+    expect(cashLines.map((l) => l.accountCode)).toEqual(["1102", "4110"]);
     expect(cashLines[1].fundId).toBe(fundProj);
 
     const refundEntries = await bySource(refunded.id);

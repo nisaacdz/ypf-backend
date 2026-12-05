@@ -3,7 +3,7 @@
  * Petty cash postings are always tagged with their fund
  * ({ pettyCashFund: <id> } in line dims), so each float's balance is exact.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { ApiError } from "@/shared/types";
 import type { DbOrTx } from "@/modules/core/public";
 import { Accounts, JournalEntries, JournalLines, PettyCashFunds } from "../db/schema";
@@ -56,4 +56,26 @@ export async function pettyCashBalance(db: DbOrTx, entityId: string, pettyCashFu
       ),
     );
   return normalise(r.v);
+}
+
+/**
+ * Where the money of each journal came from or went to (bank, MoMo or a
+ * petty cash float), read from its cash line. Journals without one are left
+ * out.
+ */
+export async function cashSourcesOf(db: DbOrTx, journalIds: string[]): Promise<Map<string, { source: CashSource; pettyCashFundId: string | null }>> {
+  const out = new Map<string, { source: CashSource; pettyCashFundId: string | null }>();
+  if (journalIds.length === 0) return out;
+  const byCode = new Map(Object.entries(ACCOUNT_FOR).map(([source, code]) => [code, source as CashSource]));
+  const rows = await db
+    .select({ entryId: JournalLines.entryId, code: Accounts.code, dims: JournalLines.dims })
+    .from(JournalLines)
+    .innerJoin(Accounts, eq(JournalLines.accountId, Accounts.id))
+    .where(and(inArray(JournalLines.entryId, journalIds), inArray(Accounts.code, [...byCode.keys()])));
+  for (const r of rows) {
+    if (out.has(r.entryId)) continue;
+    const dims = r.dims as Record<string, string> | null;
+    out.set(r.entryId, { source: byCode.get(r.code)!, pettyCashFundId: dims?.pettyCashFund ?? null });
+  }
+  return out;
 }

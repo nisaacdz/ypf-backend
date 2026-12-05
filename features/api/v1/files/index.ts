@@ -16,7 +16,7 @@ filesRouter.get(
   authenticate,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const externalId = req.params.externalId;
+      const externalId = String(req.params.externalId);
       if (!isLocalDocumentExternalId(externalId)) {
         throw new ApiError("Document not found", 404);
       }

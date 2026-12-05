@@ -29,14 +29,16 @@ import {
   type SessionAuthState,
   type Tx,
 } from "@/modules/core/public";
-import { Accounts, CashAdvances, Commitments } from "../db/schema";
+import { Accounts, CashAdvances, Commitments, ExpenseClaims } from "../db/schema";
 import { BUDGET_DIMS, type DimValues } from "../domain/budget";
 import { validateJournalLines } from "../domain/journal";
 import { POSTING_ACCOUNTS } from "../domain/coaTemplate";
 import { compare, fromUnits, isMoney, normalise, toUnits } from "../domain/money";
 import { FinanceWorkflows } from "../policies";
 import { checkAvailability, fiscalYearFor, lockBudget } from "./availability";
-import { accountIdByCode, cashTarget, type CashSource } from "./cash";
+import { withDefaultFund } from "./accounts";
+import { accountIdByCode, cashSourcesOf, cashTarget, type CashSource } from "./cash";
+import { attachmentsOf, documentNotes, setAttachments } from "./documents";
 import { postSystemJournal } from "./journals";
 import { getEntityById, getSetting } from "./setup";
 import { approvalScope } from "./spendRequests";
@@ -80,6 +82,8 @@ export interface AdvanceInput extends DimValues {
   accountId: string;
   requestDate?: string;
   dueDate?: string;
+  /** Quotes and notes (receipts uploaded with purpose ATTACHMENT). Omit to keep the current ones. */
+  attachmentIds?: string[];
 }
 
 async function validate(db: Tx | typeof dbClient.db, entityId: string, input: AdvanceInput, pol: AdvancePolicy, today: string) {
@@ -102,6 +106,7 @@ export async function createAdvance(entityId: string, input: AdvanceInput, actor
   const by = requireUser(actor);
   const entity = await getEntityById(entityId);
   return dbClient.db.transaction(async (tx) => {
+    [input] = await withDefaultFund(tx, entityId, [input]);
     const { requestDate, dueDate } = await validate(tx, entityId, input, await policy(entityId, tx), localToday(entity.timezone));
     const [row] = await tx
       .insert(CashAdvances)
@@ -117,7 +122,37 @@ export async function createAdvance(entityId: string, input: AdvanceInput, actor
         ...Object.fromEntries(BUDGET_DIMS.map((d) => [d, input[d] ?? null])),
       })
       .returning();
+    if (input.attachmentIds?.length) await setAttachments(tx, "finance.cash_advance", row.id, entityId, input.attachmentIds, actor);
     await recordAuditEvent(tx, { actor, module: "finance", action: "cash_advance.drafted", resource: { type: "cash_advance", id: row.id }, after: input, request });
+    return row;
+  });
+}
+
+/** Changes a draft (e.g. after an approver sent it back). Only the requester can. */
+export async function updateAdvance(id: string, input: AdvanceInput, actor: Actor, request?: RequestContext): Promise<AdvanceRow> {
+  const by = requireUser(actor);
+  return dbClient.db.transaction(async (tx) => {
+    const a = await lockAdvance(tx, id);
+    if (a.status !== "DRAFT") throw new ApiError("Only drafts can be edited", 409, "NOT_DRAFT");
+    if (a.holderId !== by) throw new ApiError("Only the requester can edit this advance", 403);
+    const entity = await getEntityById(a.entityId, tx);
+    [input] = await withDefaultFund(tx, a.entityId, [input]);
+    const { requestDate, dueDate } = await validate(tx, a.entityId, { ...input, requestDate: input.requestDate ?? a.requestDate }, await policy(a.entityId, tx), localToday(entity.timezone));
+    const [row] = await tx
+      .update(CashAdvances)
+      .set({
+        purpose: input.purpose.trim(),
+        amount: normalise(input.amount),
+        requestDate,
+        dueDate,
+        accountId: input.accountId,
+        ...Object.fromEntries(BUDGET_DIMS.map((d) => [d, input[d] ?? null])),
+        updatedAt: new Date(),
+      })
+      .where(eq(CashAdvances.id, id))
+      .returning();
+    if (input.attachmentIds) await setAttachments(tx, "finance.cash_advance", id, a.entityId, input.attachmentIds, actor);
+    await recordAuditEvent(tx, { actor, module: "finance", action: "cash_advance.updated", resource: { type: "cash_advance", id }, after: input, request });
     return row;
   });
 }
@@ -402,6 +437,19 @@ export async function flagOverdueAdvances(): Promise<number> {
 export async function getAdvance(id: string) {
   const [a] = await dbClient.db.select().from(CashAdvances).where(eq(CashAdvances.id, id));
   if (!a) return null;
+  const [[account], attachments, paidFrom, notes, pol, claims] = await Promise.all([
+    dbClient.db.select({ code: Accounts.code, name: Accounts.name }).from(Accounts).where(eq(Accounts.id, a.accountId)),
+    attachmentsOf("finance.cash_advance", [id]),
+    a.disbursementJournalId ? cashSourcesOf(dbClient.db, [a.disbursementJournalId]).then((m) => m.get(a.disbursementJournalId!) ?? null) : null,
+    documentNotes(FinanceWorkflows.CASH_ADVANCE, id, a.status),
+    policy(a.entityId, dbClient.db),
+    dbClient.db
+      .select({ id: ExpenseClaims.id, number: ExpenseClaims.number, title: ExpenseClaims.title, status: ExpenseClaims.status, total: ExpenseClaims.total, createdAt: ExpenseClaims.createdAt })
+      .from(ExpenseClaims)
+      .where(eq(ExpenseClaims.advanceId, id))
+      .orderBy(desc(ExpenseClaims.createdAt)),
+  ]);
+  const entity = await getEntityById(a.entityId);
   return {
     ...a,
     amount: normalise(a.amount),
@@ -409,14 +457,45 @@ export async function getAdvance(id: string) {
     retiredAmount: normalise(a.retiredAmount),
     refundedAmount: normalise(a.refundedAmount),
     outstanding: outstanding(a),
+    overdue: isOverdue(a, localToday(entity.timezone), pol.graceDays),
+    accountCode: account?.code ?? null,
+    accountName: account?.name ?? null,
+    disbursedFrom: paidFrom?.source ?? null,
+    attachments: attachments.get(id) ?? [],
+    ...notes,
+    claims: claims.map((c) => ({ ...c, total: normalise(c.total) })),
   };
+}
+
+/** Paid out, money still outstanding, and past its retirement date plus the grace days. */
+function isOverdue(a: Pick<AdvanceRow, "status" | "dueDate" | "disbursedAmount" | "retiredAmount" | "refundedAmount">, today: string, graceDays: number): boolean {
+  return a.status === "DISBURSED" && toUnits(outstanding(a)) > 0n && addDays(a.dueDate, graceDays) < today;
 }
 
 export async function listAdvances(filters: { entityId: string; holderId?: string; status?: string; limit?: number }) {
   const c: SQL[] = [eq(CashAdvances.entityId, filters.entityId)];
   if (filters.holderId) c.push(eq(CashAdvances.holderId, filters.holderId));
   if (filters.status) c.push(eq(CashAdvances.status, filters.status));
-  const rows = await dbClient.db.select().from(CashAdvances).where(and(...c)).orderBy(desc(CashAdvances.createdAt)).limit(Math.min(filters.limit ?? 100, 500));
-  return rows.map((a) => ({ ...a, outstanding: outstanding(a) }));
+  const rows = await dbClient.db
+    .select({ a: CashAdvances, code: Accounts.code, name: Accounts.name })
+    .from(CashAdvances)
+    .innerJoin(Accounts, eq(CashAdvances.accountId, Accounts.id))
+    .where(and(...c))
+    .orderBy(desc(CashAdvances.createdAt))
+    .limit(Math.min(filters.limit ?? 100, 500));
+  const entity = await getEntityById(filters.entityId);
+  const pol = await policy(filters.entityId, dbClient.db);
+  const today = localToday(entity.timezone);
+  return rows.map(({ a, code, name }) => ({
+    ...a,
+    amount: normalise(a.amount),
+    disbursedAmount: normalise(a.disbursedAmount),
+    retiredAmount: normalise(a.retiredAmount),
+    refundedAmount: normalise(a.refundedAmount),
+    outstanding: outstanding(a),
+    overdue: isOverdue(a, today, pol.graceDays),
+    accountCode: code,
+    accountName: name,
+  }));
 }
 

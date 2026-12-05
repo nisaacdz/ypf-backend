@@ -39,6 +39,8 @@ import { validateJournalLines } from "../domain/journal";
 import { fromUnits, normalise, sum, toUnits } from "../domain/money";
 import { FinanceWorkflows } from "../policies";
 import { checkAvailability, fiscalYearFor, lockBudget, type AvailabilityResult } from "./availability";
+import { withDefaultFund } from "./accounts";
+import { attachmentsOf, documentNotes, setAttachments } from "./documents";
 import { getEntityById } from "./setup";
 
 export type SpendRequestRow = typeof SpendRequests.$inferSelect;
@@ -57,6 +59,8 @@ export interface SpendRequestInput {
   neededBy?: string | null;
   requestDate?: string;
   lines: SpendLineInput[];
+  /** Quotes and notes (receipts uploaded with purpose ATTACHMENT). Omit to keep the current ones. */
+  attachmentIds?: string[];
 }
 
 const TWO_DP = /^(0|[1-9]\d{0,11})(\.\d{1,2})?$/;
@@ -109,6 +113,7 @@ export async function createSpendRequest(entityId: string, input: SpendRequestIn
   const by = requireUser(actor);
   const entity = await getEntityById(entityId);
   return dbClient.db.transaction(async (tx) => {
+    input = { ...input, lines: await withDefaultFund(tx, entityId, input.lines) };
     await validateInput(tx, entityId, input);
     const [row] = await tx
       .insert(SpendRequests)
@@ -124,6 +129,7 @@ export async function createSpendRequest(entityId: string, input: SpendRequestIn
       })
       .returning();
     await tx.insert(SpendRequestLines).values(lineRows(row.id, input.lines));
+    if (input.attachmentIds?.length) await setAttachments(tx, "finance.spend_request", row.id, entityId, input.attachmentIds, actor);
     await recordAuditEvent(tx, { actor, module: "finance", action: "spend_request.drafted", resource: { type: "spend_request", id: row.id }, after: input, request });
     return row;
   });
@@ -141,7 +147,9 @@ export async function updateSpendRequest(id: string, input: SpendRequestInput, a
     const r = await lockRequest(tx, id);
     if (r.status !== "DRAFT") throw new ApiError("Only drafts can be edited", 409, "NOT_DRAFT");
     if (r.requestedBy !== by) throw new ApiError("Only the requester can edit this request", 403);
+    input = { ...input, lines: await withDefaultFund(tx, r.entityId, input.lines) };
     await validateInput(tx, r.entityId, input);
+    if (input.attachmentIds) await setAttachments(tx, "finance.spend_request", id, r.entityId, input.attachmentIds, actor);
     await tx.delete(SpendRequestLines).where(eq(SpendRequestLines.requestId, id));
     await tx.insert(SpendRequestLines).values(lineRows(id, input.lines));
     const [row] = await tx
@@ -373,17 +381,45 @@ export async function getSpendRequest(id: string) {
     .innerJoin(Accounts, eq(SpendRequestLines.accountId, Accounts.id))
     .where(eq(SpendRequestLines.requestId, id))
     .orderBy(asc(SpendRequestLines.lineNo));
+  const [usage, attachments, notes] = await Promise.all([commitmentUsage([id]), attachmentsOf("finance.spend_request", [id]), documentNotes(FinanceWorkflows.SPEND_REQUEST, id, r.status)]);
   return {
     ...r,
     total: normalise(r.total),
+    ...(usage.get(id) ?? NO_USAGE),
+    attachments: attachments.get(id) ?? [],
+    ...notes,
     lines: lines.map((l) => ({ ...l.line, quantity: normalise(l.line.quantity), unitCost: normalise(l.line.unitCost), amount: normalise(l.line.amount), accountCode: l.code, accountName: l.name })),
   };
+}
+
+const NO_USAGE = { committed: "0.00", consumed: "0.00" };
+
+/**
+ * Per request: what its commitments still hold (committed, open only) and
+ * what claims and bills have drawn from them (consumed).
+ */
+async function commitmentUsage(ids: string[]): Promise<Map<string, { committed: string; consumed: string }>> {
+  const out = new Map<string, { committed: string; consumed: string }>();
+  if (ids.length === 0) return out;
+  const rows = await dbClient.db
+    .select({
+      requestId: SpendRequestLines.requestId,
+      committed: sql<string>`coalesce(sum(case when ${Commitments.status} = 'OPEN' then ${Commitments.amount} - ${Commitments.consumed} else 0 end), 0)`,
+      consumed: sql<string>`coalesce(sum(${Commitments.consumed}), 0)`,
+    })
+    .from(Commitments)
+    .innerJoin(SpendRequestLines, and(eq(Commitments.sourceType, "finance.spend_request_line"), eq(Commitments.sourceId, SpendRequestLines.id)))
+    .where(inArray(SpendRequestLines.requestId, ids))
+    .groupBy(SpendRequestLines.requestId);
+  for (const r of rows) out.set(r.requestId, { committed: normalise(r.committed), consumed: normalise(r.consumed) });
+  return out;
 }
 
 export async function listSpendRequests(filters: { entityId: string; requestedBy?: string; status?: string; limit?: number }) {
   const c: SQL[] = [eq(SpendRequests.entityId, filters.entityId)];
   if (filters.requestedBy) c.push(eq(SpendRequests.requestedBy, filters.requestedBy));
   if (filters.status) c.push(eq(SpendRequests.status, filters.status));
-  return dbClient.db.select().from(SpendRequests).where(and(...c)).orderBy(desc(SpendRequests.createdAt)).limit(Math.min(filters.limit ?? 100, 500));
+  const rows = await dbClient.db.select().from(SpendRequests).where(and(...c)).orderBy(desc(SpendRequests.createdAt)).limit(Math.min(filters.limit ?? 100, 500));
+  const usage = await commitmentUsage(rows.filter((r) => r.status === "APPROVED" || r.status === "CLOSED").map((r) => r.id));
+  return rows.map((r) => ({ ...r, total: normalise(r.total), ...(usage.get(r.id) ?? NO_USAGE) }));
 }
-

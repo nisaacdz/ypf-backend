@@ -18,7 +18,7 @@ export type { Db, Tx, DbOrTx } from "./db/types";
 export { setActorContext, withActorContext } from "./db/context";
 
 // Audit
-export { recordAuditEvent, verifyAuditChain } from "./audit/auditLog";
+export { recordAuditEvent, verifyAuditChain, latestAuditEvents } from "./audit/auditLog";
 export type { AuditEventInput, ChainVerification } from "./audit/auditLog";
 export { redact, maskTail } from "./audit/redact";
 
@@ -78,10 +78,12 @@ export {
   cancelApproval,
   listMyTasks,
   getInstanceDetail,
+  latestInstanceFor,
 } from "./workflow/engine";
 export type { Decision as ApprovalDecision, DecideOutcome, SubmitInput } from "./workflow/engine";
 export type { WorkflowFacts, PolicyRules } from "./workflow/rules";
 export { getActivePolicy } from "./workflow/policies";
+export { createDelegation } from "./workflow/delegations";
 
 // AI gateway (the only way to call a language model)
 export { defineAiFeature, definePrompt } from "./ai/registry";

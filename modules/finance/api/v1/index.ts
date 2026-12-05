@@ -21,7 +21,7 @@ import {
   type PolicyContext,
 } from "@/modules/core/public";
 import { FinancePermissions as P } from "../../policies";
-import { createAccount, createFund, listAccounts, listFunds, updateAccount } from "../../services/accounts";
+import { createAccount, listAccounts, listFunds, updateAccount, withDefaultFund } from "../../services/accounts";
 import {
   cancelDraft,
   createDraft,
@@ -35,7 +35,7 @@ import {
 import { closePeriod, listPeriods, reopenPeriod } from "../../services/periods";
 import { generalLedger, trialBalance } from "../../services/reports";
 import { listPostingExceptions, syncRevenue } from "../../services/revenueSync";
-import { budgetVsActual, createBudgetDraft, decideBudget, getBudget, listBudgets, replaceBudgetLines, submitBudget } from "../../services/budgets";
+import { budgetVsActual, createBudgetDraft, decideBudget, getBudget, getBudgetWithContext, listBudgets, replaceBudgetLines, submitBudget, updateBudgetDraft } from "../../services/budgets";
 import { checkAvailability } from "../../services/availability";
 import {
   cancelSpendRequest,
@@ -50,7 +50,7 @@ import {
 } from "../../services/spendRequests";
 import { lineAmount } from "../../domain/budget";
 import multer from "multer";
-import { findDuplicates, MAX_RECEIPT_BYTES, uploadReceipt } from "../../services/receipts";
+import { findDuplicates, MAX_RECEIPT_BYTES, receiptView, uploadReceipt } from "../../services/receipts";
 import { CLAIM_POLICY_SETTING, cancelClaim, createClaim, decideClaim, evaluateClaim, getClaim, listClaims, markClaimPaid, submitClaim, updateClaim } from "../../services/claims";
 import { DEFAULT_CLAIM_POLICY } from "../../domain/claimPolicy";
 import {
@@ -64,8 +64,9 @@ import {
   listAdvances,
   recordRefund,
   submitAdvance,
+  updateAdvance,
 } from "../../services/advances";
-import { acceptCount, countCash, createFloat, floatSummary, listFloats, listVouchers, recordVoucher, topUpFloat } from "../../services/pettyCash";
+import { acceptCount, countCash, createFloat, floatSummary, listCounts, listFloats, listVouchers, recordVoucher, topUpFloat, updateFloat } from "../../services/pettyCash";
 import { PettyCashCounts, PettyCashFunds, VendorPaymentMethods, Vendors } from "../../db/schema";
 import {
   approvePaymentMethod,
@@ -77,6 +78,8 @@ import {
   proposePaymentMethod,
   rejectPaymentMethod,
   revealPaymentNumber,
+  unblockVendor,
+  updateVendor,
   verifyVendor,
 } from "../../services/vendors";
 import { confirmTaxCode, listTaxCodes, newTaxRate } from "../../services/taxes";
@@ -90,7 +93,9 @@ import {
   createVoucher,
   decideVoucher,
   failManualPayment,
+  freeToPay,
   getBatch,
+  isConflictedForBatch,
   getVoucher,
   listBatches,
   listVouchers as listPaymentVouchers,
@@ -98,39 +103,24 @@ import {
   releaseBatch,
   setPayoutsFrozen,
   submitVoucher,
+  vendorHistory,
 } from "../../services/payments";
 import { Payments } from "../../db/schema";
 import { apAging, cancelBill, createBill, decideBill, getBill, listBills, submitBill, updateBill } from "../../services/bills";
 import { ExpenseLines, ExpenseClaims, Receipts } from "../../db/schema";
 import { eq } from "drizzle-orm";
-import { ensureFiscalYear, getEntityByCode, getSetting, setSetting, SettingKeys, setupLedger, type EntityRow } from "../../services/setup";
+import { ensureFiscalYear, getSetting, setSetting, SettingKeys, setupLedger } from "../../services/setup";
+import { DateStr, DimFields, entityOf, inEntity, Money, need, ok, Uuid, wrap } from "./http";
+import bankRouter from "./bank";
+import reportsRouter from "./reports";
+import fundingRouter from "./funding";
+import incomeRouter from "./income";
+import workspaceRouter from "./workspace";
+import documentsRouter from "./documents";
 
 const financeRouter = Router();
 financeRouter.use(authenticate);
 
-type Handler = (req: Request, res: Response) => Promise<unknown>;
-const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
-const ok = <T>(res: Response, data: T, status = 200, message?: string) =>
-  res.status(status).json({ success: true, data, message } satisfies ApiResponse<T>);
-
-// ─── Entity scoping ─────────────────────────────────────────────────────────
-const ENTITY = Symbol("finance.entity");
-type WithEntity = Request & { [ENTITY]?: EntityRow };
-
-async function entityOf(req: Request): Promise<EntityRow> {
-  const r = req as WithEntity;
-  if (!r[ENTITY]) {
-    const raw = (req.query.entity as string | undefined) ?? "GH";
-    if (!/^[A-Z]{2,10}$/.test(raw)) throw new ApiError("entity must be an entity code such as GH", 400);
-    r[ENTITY] = await getEntityByCode(raw);
-  }
-  return r[ENTITY]!;
-}
-const inEntity = async (req: Request): Promise<PolicyContext> => ({ scope: { type: "entity", id: (await entityOf(req)).id } });
-const need = (permission: string) => requirePermission(permission, inEntity);
-
-const DateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
-const Money = z.string().regex(/^(0|[1-9]\d{0,14})(\.\d{1,4})?$/, "Amounts are decimal strings, e.g. 1250.00");
 const Line = z
   .object({
     accountId: z.uuid(),
@@ -231,22 +221,6 @@ financeRouter.patch(
 );
 
 financeRouter.get("/funds", need(P.COA_READ), wrap(async (req, res) => ok(res, await listFunds((await entityOf(req)).id))));
-
-financeRouter.post(
-  "/funds",
-  need(P.FUND_MANAGE),
-  validateBody(
-    z.object({
-      code: z.string().regex(/^[A-Z0-9_]{2,20}$/),
-      name: z.string().trim().min(2).max(120),
-      restriction: z.enum(["UNRESTRICTED", "TEMP_PURPOSE", "TEMP_TIME", "PERMANENT"]),
-      purpose: z.string().trim().max(500).optional(),
-      startDate: DateStr.optional(),
-      endDate: DateStr.optional(),
-    }),
-  ),
-  wrap(async (req, res) => ok(res, await createFund((await entityOf(req)).id, req.Body, actorFromRequest(req), requestContextFrom(req)), 201)),
-);
 
 // ─── Periods ────────────────────────────────────────────────────────────────
 
@@ -448,9 +422,9 @@ financeRouter.get(
 
 // ─── Budgets ────────────────────────────────────────────────────────────────
 
-const Uuid = z.uuid().nullish();
-const DimFields = { fundId: Uuid, projectId: Uuid, eventId: Uuid, chapterId: Uuid, committeeId: Uuid, departmentId: Uuid };
-const BudgetLine = z.object({ accountId: z.uuid(), amount: Money, note: z.string().trim().max(300).optional(), ...DimFields }).strict();
+const BudgetLine = z
+  .object({ accountId: z.uuid(), amount: Money, note: z.string().trim().max(300).optional(), phasing: z.array(Money).length(12).nullish(), ...DimFields })
+  .strict();
 
 financeRouter.get("/budgets", need(P.BUDGET_READ), wrap(async (req, res) => ok(res, await listBudgets((await entityOf(req)).id))));
 
@@ -461,7 +435,16 @@ async function budgetInEntity(req: Request) {
   return b;
 }
 
-financeRouter.get("/budgets/:id", need(P.BUDGET_READ), validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await budgetInEntity(req))));
+financeRouter.get(
+  "/budgets/:id",
+  need(P.BUDGET_READ),
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    const b = await budgetInEntity(req);
+    // include=context: per line, spent so far this year and the last approved amount.
+    ok(res, req.query.include === "context" ? await getBudgetWithContext(b.id) : b);
+  }),
+);
 
 financeRouter.post(
   "/budgets",
@@ -492,6 +475,26 @@ financeRouter.put(
     await budgetInEntity(req);
     await replaceBudgetLines((req.Params as { id: string }).id, (req.Body as { lines: z.infer<typeof BudgetLine>[] }).lines, actorFromRequest(req), requestContextFrom(req));
     ok(res, await getBudget((req.Params as { id: string }).id));
+  }),
+);
+
+financeRouter.put(
+  "/budgets/:id",
+  need(P.BUDGET_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(
+    z.object({
+      name: z.string().trim().min(3).max(120).optional(),
+      controlLevel: z.enum(["HARD", "SOFT"]).optional(),
+      notes: z.string().trim().max(2000).nullish(),
+      lines: z.array(BudgetLine).max(2000).optional(),
+    }),
+  ),
+  wrap(async (req, res) => {
+    await budgetInEntity(req);
+    const id = (req.Params as { id: string }).id;
+    await updateBudgetDraft(id, req.Body as Parameters<typeof updateBudgetDraft>[1], actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getBudget(id), 200, "Draft saved");
   }),
 );
 
@@ -546,6 +549,7 @@ const SpendBody = z.object({
   neededBy: DateStr.nullish(),
   requestDate: DateStr.optional(),
   lines: z.array(SpendLine).min(1).max(100),
+  attachmentIds: z.array(z.uuid()).max(8).optional(),
 });
 
 async function canSeeAllSpend(req: Request) {
@@ -572,7 +576,7 @@ financeRouter.post(
   wrap(async (req, res) => {
     const entity = await entityOf(req);
     const b = req.Body as { requestDate?: string; lines: z.infer<typeof SpendLine>[] };
-    const proposed = b.lines.map((l) => ({ ...l, amount: lineAmount(l.quantity, l.unitCost) }));
+    const proposed = (await withDefaultFund(dbClient.db, entity.id, b.lines)).map((l) => ({ ...l, amount: lineAmount(l.quantity, l.unitCost) }));
     ok(res, await checkAvailability(dbClient.db, entity.id, b.requestDate ?? new Date().toISOString().slice(0, 10), proposed));
   }),
 );
@@ -688,11 +692,14 @@ financeRouter.post(
     }),
   wrap(async (req, res) => {
     if (!req.file) throw new ApiError("Attach the receipt in a form field named 'file'", 400);
-    const result = await uploadReceipt((await entityOf(req)).id, { buffer: req.file.buffer, originalname: req.file.originalname }, actorFromRequest(req));
+    // purpose=attachment: a quote or note on a request (not read by AI, can't back a claim).
+    const purpose = req.query.purpose === "attachment" ? "ATTACHMENT" : "RECEIPT";
+    const result = await uploadReceipt((await entityOf(req)).id, { buffer: req.file.buffer, originalname: req.file.originalname }, actorFromRequest(req), purpose);
     ok(
       res,
       {
         receipt: result.receipt,
+        view: await receiptView(result.receipt),
         suggestedAccountId: result.suggestedAccountId,
         duplicates: result.duplicates,
       },
@@ -866,6 +873,16 @@ financeRouter.put(
 
 const CashMove = { source: z.enum(["BANK", "MOMO", "PETTY_CASH"]), pettyCashFundId: z.uuid().nullish(), date: DateStr, reference: z.string().trim().min(3).max(200) };
 
+const AdvanceBody = z.object({
+  purpose: z.string().trim().min(3).max(500),
+  amount: Money,
+  accountId: z.uuid(),
+  requestDate: DateStr.optional(),
+  dueDate: DateStr.optional(),
+  attachmentIds: z.array(z.uuid()).max(8).optional(),
+  ...DimFields,
+});
+
 async function advanceFor(req: Request) {
   const entity = await entityOf(req);
   const a = await getAdvance((req.Params as { id: string }).id);
@@ -893,10 +910,21 @@ financeRouter.get("/advances/:id", validateParams(z.object({ id: z.uuid() })), w
 financeRouter.post(
   "/advances",
   idempotent(),
-  validateBody(z.object({ purpose: z.string().trim().min(3).max(500), amount: Money, accountId: z.uuid(), requestDate: DateStr.optional(), dueDate: DateStr.optional(), ...DimFields })),
+  validateBody(AdvanceBody),
   wrap(async (req, res) => {
     const a = await createAdvance((await entityOf(req)).id, req.Body, actorFromRequest(req), requestContextFrom(req));
     ok(res, await getAdvance(a.id), 201, "Draft saved");
+  }),
+);
+
+financeRouter.put(
+  "/advances/:id",
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(AdvanceBody),
+  wrap(async (req, res) => {
+    await advanceFor(req);
+    const a = await updateAdvance((req.Params as { id: string }).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getAdvance(a.id), 200, "Draft saved");
   }),
 );
 
@@ -1006,6 +1034,36 @@ financeRouter.post(
 
 financeRouter.get("/petty-cash/:id", validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await floatFor(req, { custodianOk: true }))));
 
+financeRouter.patch(
+  "/petty-cash/:id",
+  need(P.PETTY_CASH_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(
+    z.object({
+      name: z.string().trim().min(2).max(100).optional(),
+      location: z.string().trim().max(200).nullish(),
+      custodianId: z.uuid().optional(),
+      floatAmount: Money.optional(),
+      maxVoucher: Money.optional(),
+      active: z.boolean().optional(),
+    }),
+  ),
+  wrap(async (req, res) => {
+    await floatFor(req);
+    const f = await updateFloat((req.Params as { id: string }).id, req.Body, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await floatSummary(f.id), 200, f.active ? "Cash box updated" : "Cash box closed");
+  }),
+);
+
+financeRouter.get(
+  "/petty-cash/:id/counts",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    await floatFor(req, { custodianOk: true });
+    ok(res, await listCounts((req.Params as { id: string }).id));
+  }),
+);
+
 financeRouter.get(
   "/petty-cash/:id/vouchers",
   validateParams(z.object({ id: z.uuid() })),
@@ -1040,6 +1098,7 @@ financeRouter.post(
         amount: Money,
         accountId: z.uuid(),
         receiptId: z.uuid().nullish(),
+        receiptKept: z.boolean().optional(),
         justification: z.string().trim().max(1000).nullish(),
         ...DimFields,
       })
@@ -1127,6 +1186,51 @@ financeRouter.post(
     await vendorFor(req);
     await verifyVendor((req.Params as { id: string }).id, (req.Body as { note: string }).note, actorFromRequest(req), requestContextFrom(req));
     ok(res, await getVendor((req.Params as { id: string }).id), 200, "Supplier verified");
+  }),
+);
+
+financeRouter.patch(
+  "/vendors/:id",
+  need(P.VENDOR_MANAGE),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(
+    z.object({
+      legalName: z.string().trim().min(2).max(200).optional(),
+      tradingName: z.string().trim().max(200).nullish(),
+      kind: z.enum(["COMPANY", "INDIVIDUAL", "NGO", "GOVERNMENT"]).optional(),
+      email: z.email().nullish().or(z.literal("")),
+      phone: z.string().trim().max(30).nullish(),
+      address: z.string().trim().max(500).nullish(),
+      whtCategory: z.enum(["GOODS", "SERVICES", "WORKS", "RENT", "EXEMPT"]).optional(),
+      notes: z.string().trim().max(1000).nullish(),
+    }),
+  ),
+  wrap(async (req, res) => {
+    const before = await vendorFor(req);
+    const v = await updateVendor(before.id, req.Body as Parameters<typeof updateVendor>[1], actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVendor(v.id), 200, before.status === "ACTIVE" && v.status === "PENDING_VERIFICATION" ? "Saved. The new name must be verified by someone else before bills can be approved." : "Supplier updated");
+  }),
+);
+
+financeRouter.post(
+  "/vendors/:id/unblock",
+  need(P.VENDOR_VERIFY),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ reason: z.string().trim().min(5).max(1000) })),
+  wrap(async (req, res) => {
+    await vendorFor(req);
+    await unblockVendor((req.Params as { id: string }).id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req));
+    ok(res, await getVendor((req.Params as { id: string }).id), 200, "Supplier unblocked");
+  }),
+);
+
+financeRouter.get(
+  "/vendors/:id/history",
+  need(P.VENDOR_READ),
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    const v = await vendorFor(req);
+    ok(res, await vendorHistory(v.entityId, v.id));
   }),
 );
 
@@ -1267,7 +1371,27 @@ financeRouter.get(
   wrap(async (req, res) => ok(res, await listBills({ ...(req.Query as object), entityId: (await entityOf(req)).id }))),
 );
 
-financeRouter.get("/bills/:id", validateParams(z.object({ id: z.uuid() })), wrap(async (req, res) => ok(res, await billFor(req))));
+/** Approved bills with something still free to put on a payment voucher. */
+financeRouter.get(
+  "/bills/payable",
+  need(P.BILL_READ),
+  wrap(async (req, res) => {
+    const entity = await entityOf(req);
+    const rows = [...(await listBills({ entityId: entity.id, status: "APPROVED", limit: 500 })), ...(await listBills({ entityId: entity.id, status: "PARTIALLY_PAID", limit: 500 }))];
+    const free = await freeToPay(rows.map((r) => r.bill.id));
+    const out = await Promise.all(rows.filter((r) => free.get(r.bill.id) !== "0.00").map(async (r) => ({ ...(await getBill(r.bill.id))!, freeToPay: free.get(r.bill.id)! })));
+    ok(res, out.sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
+  }),
+);
+
+financeRouter.get(
+  "/bills/:id",
+  validateParams(z.object({ id: z.uuid() })),
+  wrap(async (req, res) => {
+    const b = await billFor(req);
+    ok(res, { ...b, freeToPay: (await freeToPay([b.id])).get(b.id) ?? "0.00" });
+  }),
+);
 
 financeRouter.post(
   "/bills",
@@ -1476,7 +1600,15 @@ financeRouter.get(
   wrap(async (req, res) => ok(res, await listBatches((await entityOf(req)).id, (req.Query as { status?: string }).status))),
 );
 
-financeRouter.get("/payment-batches/:id", need(P.PAYMENT_READ), IdParam, wrap(async (req, res) => ok(res, await batchFor(req))));
+financeRouter.get(
+  "/payment-batches/:id",
+  need(P.PAYMENT_READ),
+  IdParam,
+  wrap(async (req, res) => {
+    const b = await batchFor(req);
+    ok(res, { ...b, conflictedForMe: await isConflictedForBatch(b.id, req.User!.constituentId) });
+  }),
+);
 
 financeRouter.post(
   "/payment-batches",
@@ -1543,5 +1675,12 @@ financeRouter.post(
     ok(res, await failManualPayment(id, (req.Body as { reason: string }).reason, actorFromRequest(req), requestContextFrom(req)), 200, "Marked failed; the voucher can go in another batch");
   }),
 );
+
+financeRouter.use(documentsRouter);
+financeRouter.use(bankRouter);
+financeRouter.use(reportsRouter);
+financeRouter.use(fundingRouter);
+financeRouter.use(incomeRouter);
+financeRouter.use(workspaceRouter);
 
 export default financeRouter;
