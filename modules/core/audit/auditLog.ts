@@ -11,7 +11,7 @@
  * Updates, deletes and truncates are blocked by triggers. `verifyAuditChain()`
  * recomputes the chain in SQL and reports the first broken link.
  */
-import { desc, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { AuditAnchors, AuditEvents } from "../db/schema";
 import type { DbOrTx } from "../db/types";
@@ -153,4 +153,28 @@ export async function verifySinceLastAnchor(): Promise<ChainVerification> {
     });
   }
   return verification;
+}
+
+/**
+ * The most recent audit events for one resource, newest first (e.g. why a
+ * document was withdrawn). Read-only; for module screens that show history.
+ */
+export async function latestAuditEvents(
+  filter: { module: string; resourceType: string; resourceIds: string[]; actions: string[] },
+  db: DbOrTx = dbClient.db,
+): Promise<(typeof AuditEvents.$inferSelect)[]> {
+  if (filter.resourceIds.length === 0 || filter.actions.length === 0) return [];
+  return db
+    .select()
+    .from(AuditEvents)
+    .where(
+      and(
+        eq(AuditEvents.module, filter.module),
+        eq(AuditEvents.resourceType, filter.resourceType),
+        inArray(AuditEvents.resourceId, filter.resourceIds),
+        inArray(AuditEvents.action, filter.actions),
+      ),
+    )
+    .orderBy(desc(AuditEvents.seq))
+    .limit(500);
 }

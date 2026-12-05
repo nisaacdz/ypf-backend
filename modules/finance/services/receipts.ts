@@ -18,7 +18,7 @@ import sharp from "sharp";
 import dbClient from "@/configs/db";
 import logger from "@/configs/logger";
 import { ApiError } from "@/shared/types";
-import { storeDocumentFile } from "@/shared/utils/files";
+import { generateSignedDocumentPreviewUrl, storeDocumentFile } from "@/shared/utils/files";
 import { generate, isAiFeatureEnabled, recordAuditEvent, type Actor, type AttachmentMediaType } from "@/modules/core/public";
 import { Accounts, ExpenseClaims, ExpenseLines, Receipts } from "../db/schema";
 import { dHashFromPixels, hammingDistance, NEAR_DUPLICATE_DISTANCE, normaliseMerchant } from "../domain/claimPolicy";
@@ -100,10 +100,18 @@ function cleanExtraction(x: ReceiptExtraction) {
   };
 }
 
+/** The uploader's file name, cleaned for display: no path, no control characters, at most 120 characters. */
+export function displayName(original: string): string {
+  const base = original.split(/[\\/]/).pop() ?? "";
+  const clean = base.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
+  return clean || "file";
+}
+
 export async function uploadReceipt(
   entityId: string,
   file: { buffer: Buffer; originalname: string },
   actor: Actor,
+  purpose: "RECEIPT" | "ATTACHMENT" = "RECEIPT",
 ): Promise<{ receipt: ReceiptRow; duplicates: DuplicateMatch[]; suggestedAccountId: string | null }> {
   if (actor.type !== "USER") throw new ApiError("Receipts are uploaded by people", 400);
   const n = await normaliseReceipt(file.buffer);
@@ -120,12 +128,17 @@ export async function uploadReceipt(
       size: n.buffer.length,
       sha256: n.sha256,
       dhash: n.dhash,
+      fileName: displayName(file.originalname),
+      purpose,
     })
     .returning();
 
   let receipt = row;
   let suggestedAccountId: string | null = null;
-  if (await isAiFeatureEnabled(FinanceAi.RECEIPT_EXTRACTION)) {
+  if (purpose === "ATTACHMENT") {
+    // Quotes and notes on a request aren't receipts: not read, not checked for duplicates.
+    [receipt] = await dbClient.db.update(Receipts).set({ extractionStatus: "NONE" }).where(eq(Receipts.id, row.id)).returning();
+  } else if (await isAiFeatureEnabled(FinanceAi.RECEIPT_EXTRACTION)) {
     const accounts = await dbClient.db
       .select({ id: Accounts.id, code: Accounts.code, name: Accounts.name })
       .from(Accounts)
@@ -166,9 +179,9 @@ export async function uploadReceipt(
     module: "finance",
     action: "receipt.uploaded",
     resource: { type: "receipt", id: row.id },
-    metadata: { size: n.buffer.length, mime: n.mimeType, extraction: receipt.extractionStatus },
+    metadata: { size: n.buffer.length, mime: n.mimeType, purpose, extraction: receipt.extractionStatus },
   });
-  return { receipt, duplicates: await findDuplicates(receipt), suggestedAccountId };
+  return { receipt, duplicates: purpose === "ATTACHMENT" ? [] : await findDuplicates(receipt), suggestedAccountId };
 }
 
 // ─── Duplicates ─────────────────────────────────────────────────────────────
@@ -228,4 +241,55 @@ export async function getReceipts(ids: string[]): Promise<Map<string, ReceiptRow
   if (ids.length === 0) return new Map();
   const rows = await dbClient.db.select().from(Receipts).where(inArray(Receipts.id, ids));
   return new Map(rows.map((r) => [r.id, r]));
+}
+
+/** What screens show for a receipt: the AI reading (if any) and a short-lived link to the file. */
+export interface ReceiptView {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  previewUrl: string | null;
+  extractionStatus: string;
+  extraction: {
+    merchant: string | null;
+    date: string | null;
+    total: string | null;
+    currency: string | null;
+    receiptNumber: string | null;
+    suggestedAccountCode: string | null;
+    confidence: Record<string, number>;
+    notes: string[];
+  } | null;
+}
+
+const PREVIEW_SECONDS = 10 * 60;
+
+/** Callers must have checked the person may see the document the receipt belongs to. */
+export async function receiptView(r: ReceiptRow): Promise<ReceiptView> {
+  const x = r.extractionStatus === "DONE" ? (r.extraction as ReceiptExtraction | null) : null;
+  let previewUrl: string | null = null;
+  try {
+    previewUrl = await generateSignedDocumentPreviewUrl(r.documentExternalId, { expireSeconds: PREVIEW_SECONDS });
+  } catch (err) {
+    logger.warn({ err, receiptId: r.id }, "Couldn't sign a receipt preview link");
+  }
+  return {
+    id: r.id,
+    fileName: r.fileName ?? (r.mimeType === "application/pdf" ? "receipt.pdf" : "receipt.jpg"),
+    mimeType: r.mimeType,
+    previewUrl,
+    extractionStatus: r.extractionStatus,
+    extraction: x
+      ? {
+          merchant: r.merchant ?? x.merchant,
+          date: r.receiptDate ?? x.receiptDate,
+          total: r.total ? normalise(r.total) : x.total,
+          currency: r.currency ?? x.currency,
+          receiptNumber: r.receiptNumber ?? x.receiptNumber,
+          suggestedAccountCode: x.suggestedAccountCode,
+          confidence: { merchant: x.confidence.merchant, date: x.confidence.receiptDate, total: x.confidence.total },
+          notes: x.notes ? [x.notes] : [],
+        }
+      : null,
+  };
 }

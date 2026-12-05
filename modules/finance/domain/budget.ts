@@ -7,7 +7,7 @@
  * all "5100 Project costs" lines are per fund + project. Then a spend line
  * matches at most one budget line, and actuals are never counted twice.
  */
-import { isMoney, toUnits } from "./money";
+import { fromUnits, isMoney, toUnits } from "./money";
 
 export const BUDGET_DIMS = ["fundId", "projectId", "eventId", "chapterId", "committeeId", "departmentId"] as const;
 export type BudgetDim = (typeof BUDGET_DIMS)[number];
@@ -17,6 +17,8 @@ export interface BudgetLineInput extends DimValues {
   accountId: string;
   amount: string;
   note?: string;
+  /** Planned spending per month, Jan–Dec; must add up to amount. Null = spread evenly. */
+  phasing?: string[] | null;
 }
 
 export function splitOf(line: DimValues): BudgetDim[] {
@@ -40,6 +42,13 @@ export function validateBudgetLines(lines: BudgetLineInput[]): BudgetProblem[] {
     const n = i + 1;
     if (!isMoney(l.amount) || toUnits(l.amount) < 0n) {
       problems.push({ line: n, message: "Budget amounts must be zero or more, e.g. 12000.00." });
+    }
+    if (l.phasing) {
+      if (l.phasing.length !== 12 || l.phasing.some((m) => !isMoney(m) || toUnits(m) < 0n)) {
+        problems.push({ line: n, message: "Monthly amounts need one figure (zero or more) for each of the 12 months." });
+      } else if (isMoney(l.amount) && l.phasing.reduce((t, m) => t + toUnits(m), 0n) !== toUnits(l.amount)) {
+        problems.push({ line: n, message: `The monthly amounts add up to ${fromUnits(l.phasing.reduce((t, m) => t + toUnits(m), 0n))}, not ${fromUnits(toUnits(l.amount))}.` });
+      }
     }
     const split = splitOf(l).join(",");
     const first = splitByAccount.get(l.accountId);

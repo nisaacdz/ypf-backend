@@ -58,7 +58,7 @@ applicationsRouter.patch(
   validateBody(UpdateMembershipApplicationStatusSchema),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { id } = req.params;
+      const id = String(req.params.id);
       const response =
         await applicationsHandler.updateMembershipApplicationStatus({
           applicationId: id,

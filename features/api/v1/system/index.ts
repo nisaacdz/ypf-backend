@@ -359,6 +359,31 @@ systemRouter.get(
   },
 );
 
+// The audit log a page at a time, with a date range and a search.
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+systemRouter.get(
+  "/audit/search",
+  authorize(canViewSystem),
+  validateQuery(
+    z
+      .object({
+        page: z.coerce.number().int().min(1).default(1),
+        pageSize: z.coerce.number().int().min(1).max(100).default(20),
+        from: day.optional(),
+        to: day.optional(),
+        q: z.string().max(100).optional(),
+      })
+      .refine((v) => !v.from || !v.to || v.from <= v.to, { message: "The start date must be on or before the end date", path: ["to"] }),
+  ),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.status(200).json(await systemHandler.searchAudit(req.Query));
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 // ─── Backups ──────────────────────────────────────────────────────────────
 // Super-admin only — the dump file contains every constituent's PII. Listing
 // is read-only but still SUPER-gated; downloading and triggering are

@@ -1,0 +1,1 @@
+ALTER TABLE "fin"."petty_cash_vouchers" ADD COLUMN "receipt_kept" boolean DEFAULT false NOT NULL;

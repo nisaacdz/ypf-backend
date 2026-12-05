@@ -15,7 +15,7 @@ import { getMfaStatus } from "../../identity/mfa";
 import { getAuthState } from "../../identity/sessions";
 import { getRequestSubject } from "../../policy/middleware";
 import { isActive } from "../../policy/engine";
-import { getRole } from "../../policy/registry";
+import { getPermission, getRole } from "../../policy/registry";
 
 export const SUITE_APPS = ["ums", "finance", "people", "studio", "pulse"] as const;
 export type SuiteAppId = (typeof SUITE_APPS)[number];
@@ -56,10 +56,16 @@ meRouter.get("/me", (req: Request, res: Response, next: NextFunction) => {
       if (!isActive(grant, now)) continue;
       const role = getRole(grant.role);
       if (!role) continue;
-      const entry = byModule.get(role.module) ?? { roles: new Set(), permissions: new Set() };
-      entry.roles.add(role.key);
-      for (const p of role.permissions) entry.permissions.add(p);
-      byModule.set(role.module, entry);
+      // A role counts toward every app whose permissions it carries: its own
+      // module, plus apps that extended it (e.g. Finance adds its read-only
+      // rights to the board and oversight roles, so they can open Finance).
+      for (const p of role.permissions) {
+        const module = getPermission(p)?.module ?? role.module;
+        const entry = byModule.get(module) ?? { roles: new Set(), permissions: new Set() };
+        entry.roles.add(role.key);
+        entry.permissions.add(p);
+        byModule.set(module, entry);
+      }
     }
 
     const fromModule = (module: string): AppAccess => {

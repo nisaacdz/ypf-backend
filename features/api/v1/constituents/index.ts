@@ -1,3 +1,4 @@
+import { UMS_ACCESS } from "@/shared/services/umsAccessService";
 import { Request, Response, NextFunction } from "express";
 import { Router } from "express";
 import { authenticate, authorize } from "@/shared/middlewares/auth";
@@ -13,7 +14,7 @@ import {
   OnboardConstituentSchema,
   UpdateConstituentSchema,
 } from "./schemas";
-import { Visitors, MEMBER, ADMIN, anyOf } from "@/configs/authorizer";
+import { Visitors, ADMIN } from "@/configs/authorizer";
 import z from "zod";
 import redisClient from "@/configs/redis";
 import { getDashboardUrl } from "@/shared/utils/appUrls";
@@ -24,9 +25,8 @@ const dashboardUrl = getDashboardUrl();
 constituentsRouter.get(
   "/",
   authenticate,
-  authorize(
-    anyOf(Visitors.hasProfile("ADMIN"), Visitors.hasRole(MEMBER.LEADER)),
-  ),
+  // Same people as the People directory (contact details, history).
+  authorize(UMS_ACCESS["ums.members.view"]),
   validateQuery(GetConstituentsQuerySchema),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -79,9 +79,8 @@ constituentsRouter.post(
 constituentsRouter.get(
   "/:constituentId",
   authenticate,
-  authorize(
-    anyOf(Visitors.hasProfile("ADMIN"), Visitors.hasRole(MEMBER.LEADER)),
-  ),
+  // Same people as the People directory (contact details, history).
+  authorize(UMS_ACCESS["ums.members.view"]),
   validateParams(z.object({ constituentId: z.uuid("Invalid constituent ID") })),
   async (req: Request, res: Response, next: NextFunction) => {
     try {

@@ -8,6 +8,10 @@
  *   2b. not enrolled: POST /core/mfa/totp/enroll → show QR of otpauthUri
  *                     POST /core/mfa/totp/confirm { factorId, code }  → AAL2 + recovery codes
  *   3. A 403 with code STEP_UP_REQUIRED → POST /core/mfa/verify again, then retry.
+ *   4. A 403 with code PIN_REQUIRED (apps that confirm with the approval PIN,
+ *      e.g. Finance) → POST /core/pin/verify { pin }, then retry. The PIN
+ *      covers that one action. No PIN yet → verify with the authenticator,
+ *      then POST /core/pin { pin }.
  */
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
@@ -36,6 +40,7 @@ import {
   type SessionRow,
 } from "../../identity/sessions";
 import { computeAal } from "../../identity/assurance";
+import { changePin, createPin, enterPin, pinStatus, resetPin } from "../../identity/approvalPin";
 import { CorePermissions } from "../../policy/corePolicies";
 import { requirePermission } from "../../policy/middleware";
 
@@ -184,6 +189,67 @@ identityRouter.post(
       requestContextFrom(req),
     );
     ok(res, null, 200, "Two-step sign-in reset and all sessions ended for that person.");
+  }),
+);
+
+// ─── Approval PIN ───────────────────────────────────────────────────────────
+
+const pinLimiter = rateLimit({ windowMs: 15 * 60 * 1000, maxRequests: 30 });
+const pinBody = z.string().trim().regex(/^\d{4,6}$/, "Use 4 or 6 digits");
+
+identityRouter.get(
+  "/pin",
+  wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    ok(res, await pinStatus(req.User!.constituentId));
+  }),
+);
+
+/** First PIN: right after confirming with the authenticator (fresh step-up). */
+identityRouter.post(
+  "/pin",
+  pinLimiter,
+  validateBody(z.object({ pin: pinBody })),
+  wrap(async (req, res) => {
+    await requireSession(req);
+    requireFreshStepUp(req);
+    ok(res, await createPin(req.User!.constituentId, (req.Body as { pin: string }).pin, requestContextFrom(req)), 201, "Approval PIN created");
+  }),
+);
+
+identityRouter.post(
+  "/pin/change",
+  pinLimiter,
+  validateBody(z.object({ current: pinBody, pin: pinBody })),
+  wrap(async (req, res) => {
+    await requireSession(req);
+    const b = req.Body as { current: string; pin: string };
+    ok(res, await changePin(req.User!.constituentId, b.current, b.pin, requestContextFrom(req)), 200, "PIN changed");
+  }),
+);
+
+/** Forgotten or locked: right after confirming with the authenticator. */
+identityRouter.post(
+  "/pin/reset",
+  pinLimiter,
+  validateBody(z.object({ pin: pinBody })),
+  wrap(async (req, res) => {
+    await requireSession(req);
+    requireFreshStepUp(req);
+    ok(res, await resetPin(req.User!.constituentId, (req.Body as { pin: string }).pin, requestContextFrom(req)), 200, "PIN reset");
+  }),
+);
+
+/** The PIN, entered to confirm one action; then retry that action. */
+identityRouter.post(
+  "/pin/verify",
+  pinLimiter,
+  validateBody(z.object({ pin: pinBody })),
+  wrap(async (req, res) => {
+    const session = await requireSession(req);
+    if (computeAal(session) < 2) throw new ApiError("Verify with your authenticator app to continue.", 403, "MFA_REQUIRED");
+    await enterPin(req.User!.constituentId, session.id, (req.Body as { pin: string }).pin, requestContextFrom(req));
+    ok(res, null, 200, "Confirmed");
   }),
 );
 

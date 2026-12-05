@@ -18,7 +18,7 @@ export type { Db, Tx, DbOrTx } from "./db/types";
 export { setActorContext, withActorContext } from "./db/context";
 
 // Audit
-export { recordAuditEvent, verifyAuditChain } from "./audit/auditLog";
+export { recordAuditEvent, verifyAuditChain, latestAuditEvents } from "./audit/auditLog";
 export type { AuditEventInput, ChainVerification } from "./audit/auditLog";
 export { redact, maskTail } from "./audit/redact";
 
@@ -42,6 +42,7 @@ export {
   definePermission,
   defineRole,
   defineSodConflict,
+  extendRole,
   getRole,
   SCOPE_TYPES,
 } from "./policy/registry";
@@ -62,9 +63,11 @@ export {
   revokeAllSessions,
   revokeSession,
   touchSession,
+  useUpApprovalPin,
 } from "./identity/sessions";
 export type { SessionRow } from "./identity/sessions";
-export { computeAal, hasFreshStepUp } from "./identity/assurance";
+export { computeAal, hasFreshStepUp, hasFreshApproval, requireApprovalPin, usesApprovalPin, APPROVAL_PIN_SECONDS } from "./identity/assurance";
+export { pinStatus, pinProblem, createPin, changePin, resetPin, enterPin, type PinStatus } from "./identity/approvalPin";
 export { getMfaStatus } from "./identity/mfa";
 export type { Aal, SessionAuthState } from "./identity/assurance";
 
@@ -77,10 +80,12 @@ export {
   cancelApproval,
   listMyTasks,
   getInstanceDetail,
+  latestInstanceFor,
 } from "./workflow/engine";
 export type { Decision as ApprovalDecision, DecideOutcome, SubmitInput } from "./workflow/engine";
 export type { WorkflowFacts, PolicyRules } from "./workflow/rules";
 export { getActivePolicy } from "./workflow/policies";
+export { createDelegation } from "./workflow/delegations";
 
 // AI gateway (the only way to call a language model)
 export { defineAiFeature, definePrompt } from "./ai/registry";

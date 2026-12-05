@@ -172,13 +172,15 @@ export interface DraftInput {
   postingDate: string;
   memo: string;
   lines: JournalLineInput[];
+  /** OPENING: day-one balances, which may include control accounts (only once per entity). */
+  journalType?: "MANUAL" | "OPENING";
 }
 
 async function validateDraft(db: Tx | typeof dbClient.db, input: DraftInput) {
   if (!DATE.test(input.postingDate)) throw new ApiError("postingDate must be YYYY-MM-DD", 400);
   if (!input.memo.trim()) throw new ApiError("A memo is required", 400);
   const accounts = await loadAccounts(db, input.entityId, input.lines.map((l) => l.accountId));
-  const result = validateJournalLines(input.lines, accounts);
+  const result = validateJournalLines(input.lines, accounts, { allowControlAccounts: input.journalType === "OPENING" });
   if (result.problems.length > 0) {
     const first = result.problems[0];
     const err = new ApiError(`${first.line ? `Line ${first.line}: ` : ""}${first.message}`, 422, "INVALID_JOURNAL");
@@ -197,7 +199,7 @@ export async function createDraft(input: DraftInput, actor: Actor, request?: Req
       .insert(JournalEntries)
       .values({
         entityId: input.entityId,
-        journalType: "MANUAL",
+        journalType: input.journalType ?? "MANUAL",
         postingDate: input.postingDate,
         memo: input.memo.trim(),
         currency: entity.baseCurrency,
@@ -223,7 +225,7 @@ export async function updateDraft(id: string, input: Omit<DraftInput, "entityId"
     const entry = await lockEntry(tx, id);
     if (entry.status !== "DRAFT") throw new ApiError("Only drafts can be edited", 409, "NOT_DRAFT");
     if (entry.createdBy !== by) throw new ApiError("Only the person who drafted this journal can edit it", 403);
-    await validateDraft(tx, { ...input, entityId: entry.entityId });
+    await validateDraft(tx, { ...input, entityId: entry.entityId, journalType: entry.journalType === "OPENING" ? "OPENING" : "MANUAL" });
     await tx.delete(JournalLines).where(eq(JournalLines.entryId, id));
     await tx.insert(JournalLines).values(lineValues(id, input.lines));
     const [updated] = await tx
@@ -269,6 +271,7 @@ export async function submitDraft(id: string, actor: Actor, request?: RequestCon
       postingDate: entry.postingDate,
       memo: entry.memo,
       lines: lines.map((l) => ({ ...l, debit: normalise(l.debit), credit: normalise(l.credit), description: l.description ?? undefined })),
+      journalType: entry.journalType === "OPENING" ? "OPENING" : "MANUAL",
     });
     const period = await periodFor(tx, entry.entityId, entry.postingDate);
     if (!period) throw new ApiError(`No fiscal period covers ${entry.postingDate}.`, 422, "NO_FISCAL_PERIOD");

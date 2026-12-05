@@ -136,6 +136,57 @@ export async function blockVendor(id: string, reason: string, actor: Actor, requ
   });
 }
 
+/**
+ * Changes a supplier's contact and tax details (not the TIN or bank details,
+ * which have their own checks). A new legal name sends a verified supplier
+ * back for verification, so a rename can't slip past the second person.
+ */
+export async function updateVendor(
+  id: string,
+  input: Partial<Pick<VendorInput, "legalName" | "tradingName" | "kind" | "email" | "phone" | "address" | "whtCategory" | "notes">>,
+  actor: Actor,
+  request?: RequestContext,
+): Promise<VendorRow> {
+  requireUser(actor);
+  return dbClient.db.transaction(async (tx) => {
+    const v = await lockVendor(tx, id);
+    const legalName = input.legalName?.trim();
+    const renamed = !!legalName && legalName !== v.legalName;
+    const patch = {
+      ...(legalName ? { legalName } : {}),
+      ...(input.tradingName !== undefined ? { tradingName: input.tradingName?.trim() || null } : {}),
+      ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.email !== undefined ? { email: input.email || null } : {}),
+      ...(input.phone !== undefined ? { phone: input.phone?.trim() || null } : {}),
+      ...(input.address !== undefined ? { address: input.address?.trim() || null } : {}),
+      ...(input.whtCategory ? { whtCategory: input.whtCategory } : {}),
+      ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
+      ...(renamed && v.status === "ACTIVE" ? { status: "PENDING_VERIFICATION", verifiedBy: null, verifiedAt: null } : {}),
+      updatedAt: new Date(),
+    };
+    const [row] = await tx.update(Vendors).set(patch).where(eq(Vendors.id, id)).returning();
+    await recordAuditEvent(tx, { actor, module: "finance", action: "vendor.updated", resource: { type: "vendor", id }, before: publicVendor(v), after: publicVendor(row), request });
+    return row;
+  });
+}
+
+/** Lifts a block: back to active if the supplier was verified, otherwise to verification. */
+export async function unblockVendor(id: string, reason: string, actor: Actor, request?: RequestContext): Promise<VendorRow> {
+  requireUser(actor);
+  if (!reason.trim()) throw new ApiError("A reason is required", 400);
+  return dbClient.db.transaction(async (tx) => {
+    const v = await lockVendor(tx, id);
+    if (v.status !== "BLOCKED") throw new ApiError("This supplier isn't blocked", 409);
+    const [row] = await tx
+      .update(Vendors)
+      .set({ status: v.verifiedBy ? "ACTIVE" : "PENDING_VERIFICATION", blockedReason: null, updatedAt: new Date() })
+      .where(eq(Vendors.id, id))
+      .returning();
+    await recordAuditEvent(tx, { actor, module: "finance", action: "vendor.unblocked", resource: { type: "vendor", id }, reason, request });
+    return row;
+  });
+}
+
 // ─── Payment details ────────────────────────────────────────────────────────
 
 export interface PaymentMethodInput {
@@ -315,7 +366,11 @@ export async function listVendors(entityId: string, status?: string) {
     .where(and(eq(Vendors.entityId, entityId), status ? eq(Vendors.status, status) : undefined))
     .orderBy(Vendors.legalName)
     .limit(1000);
-  return rows.map(publicVendor);
+  const methods = rows.length
+    ? await dbClient.db.select().from(VendorPaymentMethods).where(inArray(VendorPaymentMethods.vendorId, rows.map((r) => r.id))).orderBy(desc(VendorPaymentMethods.createdAt))
+    : [];
+  const now = new Date();
+  return rows.map((v) => ({ ...publicVendor(v), paymentMethods: methods.filter((m) => m.vendorId === v.id).map((m) => publicMethod(m, now)) }));
 }
 
 export async function pendingPaymentDetailChanges(entityId: string) {

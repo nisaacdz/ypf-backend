@@ -18,7 +18,9 @@
 import { and, desc, eq } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
-import { nextDocumentNumber, recordAuditEvent, type Actor, type RequestContext, type Tx } from "@/modules/core/public";
+import { loadSubject, nextDocumentNumber, recordAuditEvent, type Actor, type DbOrTx, type RequestContext, type Tx } from "@/modules/core/public";
+import { FinanceRoles } from "../policies";
+import { withDefaultFund } from "./accounts";
 import { Accounts, Funds, PettyCashCounts, PettyCashFunds, PettyCashVouchers, Receipts } from "../db/schema";
 import { BUDGET_DIMS, type DimValues } from "../domain/budget";
 import { DEFAULT_CLAIM_POLICY, lineFlags } from "../domain/claimPolicy";
@@ -45,7 +47,8 @@ function requireUser(actor: Actor): string {
 
 async function lockFloat(tx: Tx, id: string): Promise<PettyCashFundRow> {
   const [f] = await tx.select().from(PettyCashFunds).where(eq(PettyCashFunds.id, id)).for("update");
-  if (!f || !f.active) throw new ApiError("Petty cash float not found", 404);
+  if (!f) throw new ApiError("Petty cash float not found", 404);
+  if (!f.active) throw new ApiError("This cash box is closed", 409, "FLOAT_CLOSED");
   return f;
 }
 
@@ -61,6 +64,7 @@ export async function createFloat(
   }
   if (compare(input.maxVoucher, input.floatAmount) > 0) throw new ApiError("The voucher limit can't be more than the float", 400);
   return dbClient.db.transaction(async (tx) => {
+    await assertCanBeCustodian(tx, input.custodianId);
     const [row] = await tx
       .insert(PettyCashFunds)
       .values({ entityId, name: input.name.trim(), location: input.location ?? null, custodianId: input.custodianId, floatAmount: normalise(input.floatAmount), maxVoucher: normalise(input.maxVoucher), fundId: input.fundId ?? null })
@@ -136,6 +140,8 @@ export interface VoucherInput extends DimValues {
   amount: string;
   accountId: string;
   receiptId?: string | null;
+  /** The paper receipt is kept in the cash box (no photo uploaded). */
+  receiptKept?: boolean;
   justification?: string | null;
 }
 
@@ -148,6 +154,7 @@ export async function recordVoucher(id: string, input: VoucherInput, actor: Acto
   return dbClient.db.transaction(async (tx) => {
     const f = await lockFloat(tx, id);
     if (f.custodianId !== by) throw new ApiError("Only this float's custodian can record vouchers", 403);
+    [input] = await withDefaultFund(tx, f.entityId, [input]);
     const entity = await getEntityById(f.entityId, tx);
     const amount = normalise(input.amount);
     if (compare(amount, normalise(f.maxVoucher)) > 0) {
@@ -175,7 +182,7 @@ export async function recordVoucher(id: string, input: VoucherInput, actor: Acto
         lineNo: 1,
         expenseDate: input.voucherDate,
         amount,
-        hasReceipt: !!receipt,
+        hasReceipt: !!receipt || !!input.receiptKept,
         receipt: receipt ? { total: receipt.total ? normalise(receipt.total) : null, currency: receipt.currency, receiptDate: receipt.receiptDate } : null,
         duplicate: dup ? { kind: dup.kind, claimNumber: dup.claimNumber } : null,
       },
@@ -223,6 +230,7 @@ export async function recordVoucher(id: string, input: VoucherInput, actor: Acto
         accountId: input.accountId,
         ...dims,
         receiptId: input.receiptId ?? null,
+        receiptKept: !receipt && !!input.receiptKept,
         justification: input.justification?.trim() || null,
         flags,
         journalEntryId: entry.id,
@@ -235,7 +243,79 @@ export async function recordVoucher(id: string, input: VoucherInput, actor: Acto
 }
 
 export async function listVouchers(id: string, limit = 200) {
-  return dbClient.db.select().from(PettyCashVouchers).where(eq(PettyCashVouchers.pettyCashFundId, id)).orderBy(desc(PettyCashVouchers.voucherDate)).limit(Math.min(limit, 1000));
+  const rows = await dbClient.db
+    .select({ v: PettyCashVouchers, code: Accounts.code, name: Accounts.name })
+    .from(PettyCashVouchers)
+    .innerJoin(Accounts, eq(PettyCashVouchers.accountId, Accounts.id))
+    .where(eq(PettyCashVouchers.pettyCashFundId, id))
+    .orderBy(desc(PettyCashVouchers.voucherDate), desc(PettyCashVouchers.number))
+    .limit(Math.min(limit, 1000));
+  return rows.map(({ v, code, name }) => ({ ...v, amount: normalise(v.amount), accountCode: code, accountName: name, hasReceipt: !!v.receiptId || v.receiptKept }));
+}
+
+/** Cash counts of a float, newest first. */
+export async function listCounts(id: string, limit = 100) {
+  const rows = await dbClient.db.select().from(PettyCashCounts).where(eq(PettyCashCounts.pettyCashFundId, id)).orderBy(desc(PettyCashCounts.countedAt)).limit(Math.min(limit, 500));
+  return rows.map((c) => ({ ...c, countedAmount: normalise(c.countedAmount), bookBalance: normalise(c.bookBalance), variance: normalise(c.variance) }));
+}
+
+/**
+ * A treasurer tops cash boxes up and releases payments, so they can't also
+ * hold one (they'd be refilling their own box).
+ */
+async function assertCanBeCustodian(db: DbOrTx, constituentId: string) {
+  const subject = await loadSubject(constituentId, undefined, db);
+  const now = Date.now();
+  if (subject.grants.some((g) => g.role === FinanceRoles.TREASURER && (!g.validUntil || g.validUntil.getTime() > now))) {
+    throw new ApiError("A treasurer tops up cash boxes, so they can't also look after one", 409, "SOD_VIOLATION");
+  }
+}
+
+/**
+ * Changes a cash box: name, location, custodian, float and voucher limit, or
+ * closes it. A box can only be closed once it's empty (count it and bank
+ * what's left first), and the float can't go below what it holds.
+ */
+export async function updateFloat(
+  id: string,
+  input: { name?: string; location?: string | null; custodianId?: string; floatAmount?: string; maxVoucher?: string; active?: boolean },
+  actor: Actor,
+  request?: RequestContext,
+): Promise<PettyCashFundRow> {
+  requireUser(actor);
+  return dbClient.db.transaction(async (tx) => {
+    const f = await lockFloat(tx, id);
+    const floatAmount = input.floatAmount !== undefined ? normalise(input.floatAmount) : normalise(f.floatAmount);
+    const maxVoucher = input.maxVoucher !== undefined ? normalise(input.maxVoucher) : normalise(f.maxVoucher);
+    if (!isMoney(floatAmount) || !isMoney(maxVoucher) || toUnits(floatAmount) <= 0n || toUnits(maxVoucher) <= 0n) throw new ApiError("Float and voucher limit must be positive amounts", 422);
+    if (compare(maxVoucher, floatAmount) > 0) throw new ApiError("One payment can't be more than the whole box", 422);
+    const balance = await pettyCashBalance(tx, f.entityId, f.id);
+    if (compare(balance, floatAmount) > 0) throw new ApiError(`The box holds ${balance}; count it and bank the extra before lowering the float`, 409);
+    if (input.active === false && f.active && toUnits(balance) !== 0n) throw new ApiError(`The box still holds ${balance}. Count the cash and bank what's left before closing it.`, 409, "FLOAT_NOT_EMPTY");
+    if (input.custodianId && input.custodianId !== f.custodianId) await assertCanBeCustodian(tx, input.custodianId);
+    const [row] = await tx
+      .update(PettyCashFunds)
+      .set({
+        name: input.name?.trim() || f.name,
+        location: input.location === undefined ? f.location : input.location?.trim() || null,
+        custodianId: input.custodianId ?? f.custodianId,
+        floatAmount,
+        maxVoucher,
+        active: input.active ?? f.active,
+      })
+      .where(eq(PettyCashFunds.id, id))
+      .returning();
+    await recordAuditEvent(tx, {
+      actor,
+      module: "finance",
+      action: input.active === false && f.active ? "petty_cash.float_closed" : "petty_cash.float_updated",
+      resource: { type: "petty_cash_fund", id },
+      before: { name: f.name, custodianId: f.custodianId, floatAmount: normalise(f.floatAmount), maxVoucher: normalise(f.maxVoucher), active: f.active },
+      after: { name: row.name, custodianId: row.custodianId, floatAmount: row.floatAmount, maxVoucher: row.maxVoucher, active: row.active },
+      request,
+    });
+    return row;
+  });
 }
 
 // ─── Cash counts ────────────────────────────────────────────────────────────

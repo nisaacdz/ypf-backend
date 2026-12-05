@@ -9,6 +9,13 @@ export interface WorkflowDef {
   module: string;
   label: string;
   resourceType: string;
+  /**
+   * The owning module withdraws its documents itself (cancelling the approval
+   * request and the document together). The generic
+   * `POST /core/workflows/instances/:id/cancel` then refuses, so a document
+   * is never left waiting on an approval request that no longer exists.
+   */
+  withdrawInModule?: boolean;
 }
 
 const DOC_TYPE = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;

@@ -210,6 +210,66 @@ export const RoleAssignments = core.table(
   ],
 );
 
+// ─── Role-change requests (two-person rule for app roles) ───────────────────
+//
+// An app lead (holder of `<module>.roles.request`) asks to grant or remove one
+// of their app's roles; someone with `core.roles.approve` (the UMS super
+// admin) decides. Approval performs the grant/revoke in the same transaction.
+export const RoleRequests = core.table(
+  "role_requests",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    constituentId: uuid("constituent_id")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "cascade" }),
+    /** GRANT or REVOKE (CHECK constraint in the migration). */
+    action: text().notNull(),
+    role: text().notNull(),
+    /** The role's module (the part before the dot); used to scope who sees what. */
+    module: text().notNull(),
+    scopeType: text("scope_type").notNull().default("global"),
+    scopeId: uuid("scope_id"),
+    attributes: jsonb().$type<Record<string, unknown>>().default({}).notNull(),
+    validUntil: timestamp("valid_until", { withTimezone: true }),
+    /** For REVOKE: the assignment to end. */
+    assignmentId: uuid("assignment_id").references(() => RoleAssignments.id, {
+      onDelete: "set null",
+    }),
+    reason: text().notNull(),
+    /** PENDING → APPROVED | DECLINED | CANCELLED (CHECK constraint in the migration). */
+    status: text().notNull().default("PENDING"),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => Constituents.id, { onDelete: "restrict" }),
+    requestedAt: timestamp("requested_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    decidedBy: uuid("decided_by").references(() => Constituents.id, {
+      onDelete: "set null",
+    }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionComment: text("decision_comment"),
+    /** For an approved GRANT: the assignment that was created. */
+    resultAssignmentId: uuid("result_assignment_id").references(() => RoleAssignments.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [
+    index("role_requests_status_idx").on(t.status, t.requestedAt),
+    index("role_requests_constituent_idx").on(t.constituentId),
+    // One open request per person, role, scope and action.
+    uniqueIndex("role_requests_pending_unique")
+      .on(
+        t.constituentId,
+        t.role,
+        t.action,
+        t.scopeType,
+        sql`coalesce(scope_id, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      )
+      .where(sql`status = 'PENDING'`),
+  ],
+);
+
 // ─── Sessions (server-side, revocable) ──────────────────────────────────────
 //
 // Each login creates a row; its id rides in the access token as `sid`.
@@ -235,6 +295,9 @@ export const AuthSessions = core.table(
     maxExpiresAt: timestamp("max_expires_at", { withTimezone: true }).notNull(),
     mfaVerifiedAt: timestamp("mfa_verified_at", { withTimezone: true }),
     mfaMethod: text("mfa_method"), // TOTP | RECOVERY_CODE
+    // When the approval PIN was last entered in this session. Covers one
+    // action (cleared once it's used) and only for a short time.
+    approvalPinAt: timestamp("approval_pin_at", { withTimezone: true }),
     ip: text(),
     userAgent: text("user_agent"),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
@@ -247,6 +310,21 @@ export const AuthSessions = core.table(
     index("auth_sessions_expires_idx").on(t.expiresAt),
   ],
 );
+
+// ─── Approval PIN ───────────────────────────────────────────────────────────
+// A personal 4- or 6-digit PIN that confirms approvals and money movements
+// (like a mobile-money PIN). Stored as a salted scrypt hash, itself
+// field-encrypted, so a copy of the database alone can't be used to guess it.
+export const ApprovalPins = core.table("approval_pins", {
+  constituentId: uuid("constituent_id")
+    .primaryKey()
+    .references(() => Constituents.id, { onDelete: "cascade" }),
+  pinHashEnc: text("pin_hash_enc").notNull(),
+  length: integer().notNull(),
+  setAt: timestamp("set_at", { withTimezone: true }).defaultNow().notNull(),
+  failedAttempts: integer("failed_attempts").default(0).notNull(),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+});
 
 // ─── MFA ────────────────────────────────────────────────────────────────────
 export const MfaFactors = core.table(

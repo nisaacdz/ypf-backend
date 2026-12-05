@@ -18,7 +18,7 @@ import { checkPermission, requirePermission } from "../../policy/middleware";
 import { createDelegation, listMyDelegations, revokeDelegation } from "../../workflow/delegations";
 import { canViewInstance, cancelApproval, getInstanceDetail, listMyTasks } from "../../workflow/engine";
 import { activatePolicy, createPolicyDraft, listPolicies } from "../../workflow/policies";
-import { listWorkflows } from "../../workflow/registry";
+import { getWorkflow, listWorkflows } from "../../workflow/registry";
 
 const workflowsRouter = Router();
 
@@ -112,6 +112,11 @@ workflowsRouter.post(
   validateParams(z.object({ id: z.uuid() })),
   validateBody(z.object({ reason: z.string().trim().min(3).max(500) })),
   wrap(async (req, res) => {
+    const detail = await getInstanceDetail((req.Params as { id: string }).id);
+    const def = detail ? getWorkflow(detail.instance.docType) : undefined;
+    if (def?.withdrawInModule) {
+      throw new ApiError(`Withdraw this ${def.label.toLowerCase()} from ${def.module} so the document is withdrawn with it.`, 409, "WITHDRAW_IN_MODULE");
+    }
     const row = await cancelApproval(
       (req.Params as { id: string }).id,
       (req.Body as { reason: string }).reason,

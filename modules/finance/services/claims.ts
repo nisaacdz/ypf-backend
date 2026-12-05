@@ -43,8 +43,10 @@ import { FinanceWorkflows } from "../policies";
 import { checkAvailability, fiscalYearFor, lockBudget, type AvailabilityResult } from "./availability";
 import { approvalScope } from "./spendRequests";
 import { postSystemJournal } from "./journals";
-import { cashTarget } from "./cash";
-import { findDuplicates, getReceipts } from "./receipts";
+import { cashSourcesOf, cashTarget } from "./cash";
+import { findDuplicates, getReceipts, receiptView } from "./receipts";
+import { documentNotes } from "./documents";
+import { withDefaultFund } from "./accounts";
 import { getEntityById, getSetting } from "./setup";
 
 export type ClaimRow = typeof ExpenseClaims.$inferSelect;
@@ -119,6 +121,7 @@ async function validateInput(db: Tx | typeof dbClient.db, entityId: string, clai
     for (const id of receiptIds) {
       const r = receipts.find((x) => x.id === id);
       if (!r || r.entityId !== entityId || r.uploadedBy !== claimantId) throw new ApiError("Attach receipts you uploaded yourself", 422, "INVALID_CLAIM");
+      if (r.purpose !== "RECEIPT") throw new ApiError("That file was uploaded as an attachment, not a receipt. Upload the receipt itself.", 422, "INVALID_CLAIM");
     }
     const taken = await db
       .select({ receiptId: ExpenseLines.receiptId })
@@ -161,6 +164,7 @@ export async function createClaim(entityId: string, input: ClaimInput, actor: Ac
   const by = requireUser(actor);
   const entity = await getEntityById(entityId);
   return dbClient.db.transaction(async (tx) => {
+    input = { ...input, lines: await withDefaultFund(tx, entityId, input.lines) };
     await validateInput(tx, entityId, by, input);
     const [claim] = await tx
       .insert(ExpenseClaims)
@@ -193,6 +197,7 @@ export async function updateClaim(id: string, input: ClaimInput, actor: Actor, r
     if (c.status !== "DRAFT") throw new ApiError("Only drafts can be edited", 409, "NOT_DRAFT");
     if (c.claimantId !== by) throw new ApiError("Only the claimant can edit this claim", 403);
     await tx.delete(ExpenseLines).where(eq(ExpenseLines.claimId, id));
+    input = { ...input, lines: await withDefaultFund(tx, c.entityId, input.lines) };
     await validateInput(tx, c.entityId, by, input, id);
     await tx.insert(ExpenseLines).values(lineRows(id, input.lines));
     const [row] = await tx
@@ -524,7 +529,26 @@ export async function getClaim(id: string) {
     .innerJoin(Accounts, eq(ExpenseLines.accountId, Accounts.id))
     .where(eq(ExpenseLines.claimId, id))
     .orderBy(asc(ExpenseLines.lineNo));
-  return { ...c, total: normalise(c.total), lines: lines.map((l) => ({ ...l.line, amount: normalise(l.line.amount), accountCode: l.code, accountName: l.name })) };
+  const [receipts, advance, paidFrom, notes] = await Promise.all([
+    getReceipts(lines.map((l) => l.line.receiptId).filter((x): x is string => !!x)),
+    c.advanceId ? dbClient.db.select({ number: CashAdvances.number }).from(CashAdvances).where(eq(CashAdvances.id, c.advanceId)).then((r) => r[0] ?? null) : null,
+    c.paymentJournalId ? cashSourcesOf(dbClient.db, [c.paymentJournalId]).then((m) => m.get(c.paymentJournalId!) ?? null) : null,
+    documentNotes(FinanceWorkflows.EXPENSE_CLAIM, id, c.status),
+  ]);
+  return {
+    ...c,
+    total: normalise(c.total),
+    payableAmount: c.payableAmount === null ? null : normalise(c.payableAmount),
+    advanceNumber: advance?.number ?? null,
+    paidFrom: paidFrom?.source ?? null,
+    ...notes,
+    lines: await Promise.all(
+      lines.map(async (l) => {
+        const r = l.line.receiptId ? receipts.get(l.line.receiptId) : undefined;
+        return { ...l.line, amount: normalise(l.line.amount), accountCode: l.code, accountName: l.name, receipt: r ? await receiptView(r) : null };
+      }),
+    ),
+  };
 }
 
 export async function listClaims(filters: { entityId: string; claimantId?: string; status?: string; limit?: number }) {

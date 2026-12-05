@@ -21,7 +21,17 @@ import {
   canManageFinance,
 } from "@/shared/services/workspaceAccessService";
 import { Visitors } from "@/configs/authorizer";
+import { ADMIN } from "@/configs/authorizer/roles";
 import z from "zod";
+import { ApiError } from "@/shared/types";
+import { actorFromRequest, getAuthState, requestContextFrom } from "@/modules/core/public";
+import {
+  cancelDuesPolicyRequest,
+  decideDuesPolicyRequest,
+  listDuesPolicyRequests,
+  requestDuesPolicyChange,
+  setDuesPolicyDirectly,
+} from "@/shared/services/duesPolicyRequestService";
 
 const duesRouter = Router();
 
@@ -141,15 +151,91 @@ duesRouter.get(
   },
 );
 
+const isSuperAdmin = Visitors.hasRole(ADMIN.SUPER);
+
+/** Super admin decisions on the dues amount need a two-step signed-in session. */
+function requireVerifiedSession(req: Request) {
+  if (getAuthState(req).aal < 2) {
+    throw new ApiError("This needs two-step sign-in. Verify with your authenticator app to continue.", 403, "MFA_REQUIRED");
+  }
+}
+
+// The super admin sets the amount directly (they're the approver). Finance
+// asks for a change below instead.
 duesRouter.put(
   "/policy",
   authenticate,
-  authorize(canManageFinance),
-  validateBody(SetDuesPolicySchema),
+  authorize(isSuperAdmin),
+  validateBody(SetDuesPolicySchema.extend({ reason: z.string().trim().max(500).optional() })),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const response = await duesHandler.setDuesPolicy(req.Body, req.User!);
-      res.status(200).json(response);
+      requireVerifiedSession(req);
+      const body = req.Body as { amount: number; currency: string; reason?: string };
+      const policy = await setDuesPolicyDirectly(body, actorFromRequest(req), requestContextFrom(req));
+      res.status(200).json({ success: true, message: "Dues policy updated", data: policy });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Changes to the dues amount, approved by the super admin
+// ---------------------------------------------------------------------------
+
+duesRouter.get(
+  "/policy/requests",
+  authenticate,
+  authorize(async (req) => (await isSuperAdmin(req)) || (await canAccessFinance(req))),
+  validateQuery(z.object({ status: z.enum(["PENDING", "APPROVED", "DECLINED", "CANCELLED"]).optional() })),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.status(200).json({ success: true, data: await listDuesPolicyRequests(req.Query as { status?: "PENDING" }) });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+duesRouter.post(
+  "/policy/requests",
+  authenticate,
+  authorize(canManageFinance),
+  validateBody(SetDuesPolicySchema.extend({ reason: z.string().trim().min(5, "Say why the amount should change").max(500) })),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const row = await requestDuesPolicyChange(req.Body as { amount: number; currency: string; reason: string }, actorFromRequest(req), requestContextFrom(req));
+      res.status(201).json({ success: true, message: "Sent to the super admin for approval", data: row });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+duesRouter.post(
+  "/policy/requests/:id/decide",
+  authenticate,
+  authorize(isSuperAdmin),
+  validateParams(z.object({ id: z.uuid() })),
+  validateBody(z.object({ decision: z.enum(["APPROVE", "DECLINE"]), comment: z.string().trim().max(500).optional() })),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      requireVerifiedSession(req);
+      const row = await decideDuesPolicyRequest(req.Params.id, req.Body as { decision: "APPROVE" | "DECLINE"; comment?: string }, actorFromRequest(req), requestContextFrom(req));
+      res.status(200).json({ success: true, message: row.status === "APPROVED" ? "Approved. The new amount applies from now." : "Declined", data: row });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+duesRouter.post(
+  "/policy/requests/:id/cancel",
+  authenticate,
+  validateParams(z.object({ id: z.uuid() })),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.status(200).json({ success: true, message: "Cancelled", data: await cancelDuesPolicyRequest(req.Params.id, actorFromRequest(req), requestContextFrom(req)) });
     } catch (error) {
       next(error);
     }

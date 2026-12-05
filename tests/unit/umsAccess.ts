@@ -18,6 +18,8 @@ vi.mock("@/shared/services/workspaceAccessService", () => {
     canManageTechnical: holds("technical", "committeechair"),
     canManageFinance: holds("finance", "committeechair"),
     canManageHr: holds("hr", "committeechair"),
+    canAccessHr: async (req: R) =>
+      Boolean(isSystemAdmin(req) || req.User?.roles.includes("MEMBER.committeechair.hr") || req.User?.roles.includes("MEMBER.committeemember.hr")),
     canAccessTechnical: async (req: R) =>
       Boolean(
         isSystemAdmin(req) ||
@@ -67,6 +69,18 @@ describe("UMS access", () => {
     expect(p).toContain("ums.dues.manage");
     expect(p).not.toContain("ums.registrations.manage");
     expect(p).not.toContain("ums.members.manage");
+    // The People directory isn't for Finance.
+    expect(p).not.toContain("ums.members.view");
+    expect(await getUmsPermissions(user(["MEMBER"], ["MEMBER.committeemember.finance"]))).not.toContain("ums.members.view");
+  });
+
+  it("shows the People directory to HR, the president and chapter leaders only", async () => {
+    for (const roles of [["MEMBER.committeemember.hr"], ["MEMBER.president"], ["MEMBER.chapterlead.c1"], ["MEMBER.chapterhead.c1"]]) {
+      expect(await getUmsPermissions(user(["MEMBER"], roles))).toContain("ums.members.view");
+    }
+    for (const roles of [["MEMBER.committeechair.media"], ["MEMBER.committeemember.technical"], ["MEMBER.treasurer"]]) {
+      expect(await getUmsPermissions(user(["MEMBER"], roles))).not.toContain("ums.members.view");
+    }
   });
 
   it("gives a regular admin oversight but not super-admin-only actions", async () => {

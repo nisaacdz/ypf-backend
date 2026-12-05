@@ -34,6 +34,7 @@ export const NPO_GHANA_COA: TemplateAccount[] = [
   H("1000", "Assets", "ASSET"),
   H("1100", "Cash and cash equivalents", "ASSET", "1000"),
   { code: "1101", name: "Petty cash", type: "ASSET", parent: "1100", isCash: true },
+  { code: "1102", name: "Cash and cheques awaiting deposit", type: "ASSET", parent: "1100", description: "Collected in person; moves to the bank or MoMo when banked" },
   { code: "1105", name: "Paystack clearing", type: "ASSET", parent: "1100", description: "Card/MoMo collections received by Paystack, not yet settled to the bank" },
   { code: "1110", name: "Bank: CBG operating account", type: "ASSET", parent: "1100", isCash: true },
   { code: "1120", name: "Mobile money float", type: "ASSET", parent: "1100", isCash: true },
@@ -113,6 +114,7 @@ export function defaultNormalBalance(type: TemplateAccount["type"]): "DEBIT" | "
 /** Accounts the revenue sync posts to (codes from the template above). */
 export const POSTING_ACCOUNTS = {
   PETTY_CASH: "1101",
+  CASH_AWAITING_DEPOSIT: "1102",
   PAYSTACK_CLEARING: "1105",
   BANK: "1110",
   MOMO: "1120",
@@ -125,5 +127,6 @@ export const POSTING_ACCOUNTS = {
   ACCOUNTS_PAYABLE: "2100",
   WHT_PAYABLE: "2400",
   OTHER_EXPENSES: "6900",
+  BANK_CHARGES: "6500",
   OTHER_INCOME: "4900",
 } as const;

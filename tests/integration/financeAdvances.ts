@@ -16,10 +16,10 @@ import { systemActor, type Actor } from "@/modules/core/public";
 import { RoleAssignments } from "@/modules/core/db/schema";
 import { activatePolicy, createPolicyDraft } from "@/modules/core/workflow/policies";
 import { DEFAULT_CASH_ADVANCE_POLICY, DEFAULT_EXPENSE_CLAIM_POLICY, FinanceRoles, FinanceWorkflows } from "@/modules/finance/public";
-import { Accounts, BudgetLines, Budgets, Commitments, FiscalYears, Funds } from "@/modules/finance/db/schema";
-import { createAdvance, decideAdvance, disburseAdvance, flagOverdueAdvances, getAdvance, recordRefund, submitAdvance } from "@/modules/finance/services/advances";
+import { Accounts, BudgetLines, Budgets, Commitments, FiscalYears, Funds, Receipts } from "@/modules/finance/db/schema";
+import { createAdvance, decideAdvance, disburseAdvance, flagOverdueAdvances, getAdvance, listAdvances, recordRefund, submitAdvance, updateAdvance } from "@/modules/finance/services/advances";
 import { createClaim, decideClaim, getClaim, markClaimPaid, submitClaim } from "@/modules/finance/services/claims";
-import { acceptCount, countCash, createFloat, floatSummary, recordVoucher, topUpFloat } from "@/modules/finance/services/pettyCash";
+import { acceptCount, countCash, createFloat, floatSummary, listCounts, listVouchers, recordVoucher, topUpFloat, updateFloat } from "@/modules/finance/services/pettyCash";
 import { trialBalance } from "@/modules/finance/services/reports";
 import { setupLedger, type EntityRow } from "@/modules/finance/services/setup";
 
@@ -107,7 +107,7 @@ describe("cash advances and petty cash", () => {
     await decideClaim(c.id, "APPROVE", undefined, approver.actor, fresh());
     const done = await decideClaim(c.id, "APPROVE", undefined, fd.actor, fresh()); // receipt flag → finance review
     expect(done.outcome).toBe("APPROVED");
-    expect((await getClaim(c.id))!.payableAmount).toBe("0.0000");
+    expect((await getClaim(c.id))!.payableAmount).toBe("0.00");
     await expect(markClaimPaid(c.id, { paidFrom: "BANK", paidOn: "2026-11-19", reference: "x-123" }, treasurer.actor)).rejects.toMatchObject({ code: "NOTHING_OWED" });
 
     let adv = (await getAdvance(advanceId))!;
@@ -133,7 +133,7 @@ describe("cash advances and petty cash", () => {
     await submitClaim(c.id, holder.actor);
     await decideClaim(c.id, "APPROVE", undefined, approver.actor, fresh());
     await decideClaim(c.id, "APPROVE", undefined, fd.actor, fresh());
-    expect((await getClaim(c.id))!.payableAmount).toBe("150.0000");
+    expect((await getClaim(c.id))!.payableAmount).toBe("150.00");
     expect((await getAdvance(a.id))!.status).toBe("RETIRED");
     expect(await bal("2150")).toBe("150.00");
     await markClaimPaid(c.id, { paidFrom: "MOMO", paidOn: "2026-11-19", reference: "MTN-556" }, treasurer.actor);
@@ -214,5 +214,83 @@ describe("cash advances and petty cash", () => {
       .expect(201);
     expect(v.body.data.balance).toBe("445.00");
     await request(server).get(`/api/v1/finance/petty-cash/${floatId}?entity=${code}`).set("Cookie", holderCookie).expect(404);
+  });
+
+  it("advance drafts can be edited with attachments; detail shows account, payout source, linked claims and overdue", async () => {
+    const h2 = await person("holder2");
+    const [quote] = await dbClient.db
+      .insert(Receipts)
+      .values({ entityId: entity.id, uploadedBy: h2.id, documentExternalId: `local-docs:${randomUUID()}.pdf`, mimeType: "application/pdf", size: 10, sha256: randomUUID(), fileName: "Bus quote.pdf", purpose: "ATTACHMENT" })
+      .returning();
+    const a = await createAdvance(entity.id, { ...travel("200.00"), attachmentIds: [quote.id] }, h2.actor);
+    await expect(updateAdvance(a.id, travel("150.00"), approver.actor)).rejects.toMatchObject({ statusCode: 403 });
+    await updateAdvance(a.id, { ...travel("150.00"), purpose: "Trip to Tamale (bus only)" }, h2.actor);
+    let detail = (await getAdvance(a.id))!;
+    expect(detail).toMatchObject({ amount: "150.00", purpose: "Trip to Tamale (bus only)", accountCode: "6700", attachments: [{ id: quote.id, fileName: "Bus quote.pdf" }], overdue: false, claims: [] });
+
+    await submitAdvance(a.id, h2.actor);
+    await decideAdvance(a.id, "RETURN", "Add the return trip", approver.actor, fresh());
+    expect((await getAdvance(a.id))!.returned).toMatchObject({ by: approver.id, comment: "Add the return trip" });
+    await expect(updateAdvance(a.id, { ...travel("150.00"), dueDate: "2027-06-01" }, h2.actor)).rejects.toMatchObject({ code: "INVALID_ADVANCE" });
+
+    await submitAdvance(a.id, h2.actor);
+    await decideAdvance(a.id, "APPROVE", undefined, approver.actor, fresh());
+    await disburseAdvance(a.id, { source: "MOMO", date: "2026-11-18", reference: "MOMO-77" }, treasurer.actor);
+    detail = (await getAdvance(a.id))!;
+    expect(detail).toMatchObject({ status: "DISBURSED", disbursedFrom: "MOMO", outstanding: "150.00" });
+    // Due 2 Dec + 3 grace days: overdue in the real calendar once that's passed.
+    expect(detail.overdue).toBe(new Date().toISOString().slice(0, 10) > "2026-12-05");
+
+    const c = await createClaim(entity.id, { title: "Tamale bus", advanceId: a.id, lines: [claimLine("150.00")] }, h2.actor);
+    detail = (await getAdvance(a.id))!;
+    expect(detail.claims).toMatchObject([{ id: c.id, title: "Tamale bus", status: "DRAFT", total: "150.00" }]);
+    const listed = (await listAdvances({ entityId: entity.id, holderId: h2.id })).find((x) => x.id === a.id)!;
+    expect(listed).toMatchObject({ accountCode: "6700", amount: "150.00", outstanding: "150.00" });
+  });
+
+  it("claim detail shows the receipt (with a preview link), the advance and where it was paid from", async () => {
+    const [receipt] = await dbClient.db
+      .insert(Receipts)
+      .values({ entityId: entity.id, uploadedBy: holder.id, documentExternalId: `local-docs:${randomUUID()}.jpg`, mimeType: "image/jpeg", size: 10, sha256: randomUUID(), fileName: "taxi.jpg", purpose: "RECEIPT", extractionStatus: "NONE" })
+      .returning();
+    const c = await createClaim(entity.id, { title: "Taxi with receipt", lines: [{ expenseDate: "2026-11-18", merchant: "Taxi", description: "Office run", amount: "30.00", accountId: acct["6700"], receiptId: receipt.id }] }, holder.actor);
+    await submitClaim(c.id, holder.actor);
+    await decideClaim(c.id, "APPROVE", undefined, approver.actor, fresh());
+    await markClaimPaid(c.id, { paidFrom: "PETTY_CASH", pettyCashFundId: floatId, paidOn: "2026-11-19", reference: "PC cash 2" }, treasurer.actor);
+    const got = (await getClaim(c.id))!;
+    expect(got).toMatchObject({ status: "PAID", paidFrom: "PETTY_CASH", paymentReference: "PC cash 2", advanceNumber: null, returned: null, cancelled: null });
+    expect(got.lines[0].fundId).toBe(gen); // default fund
+    expect(got.lines[0].receipt).toMatchObject({ id: receipt.id, fileName: "taxi.jpg", extraction: null, previewUrl: expect.stringContaining("/files/documents/") });
+
+    const [quote] = await dbClient.db
+      .insert(Receipts)
+      .values({ entityId: entity.id, uploadedBy: holder.id, documentExternalId: `local-docs:${randomUUID()}.pdf`, mimeType: "application/pdf", size: 10, sha256: randomUUID(), fileName: "quote.pdf", purpose: "ATTACHMENT" })
+      .returning();
+    await expect(
+      createClaim(entity.id, { title: "Wrong file", lines: [{ expenseDate: "2026-11-18", merchant: "Taxi", description: "Office run", amount: "30.00", accountId: acct["6700"], receiptId: quote.id }] }, holder.actor),
+    ).rejects.toMatchObject({ code: "INVALID_CLAIM" });
+  });
+
+  it("petty cash: paper receipts kept in the box, voucher and count lists, changing and closing a box", async () => {
+    const v = await recordVoucher(floatId, { voucherDate: "2026-11-19", payee: "Printer shop", description: "Copies", amount: "80.00", accountId: acct["6300"], receiptKept: true }, custodian.actor);
+    expect(v.voucher).toMatchObject({ receiptKept: true, fundId: gen });
+    const vouchers = await listVouchers(floatId);
+    expect(vouchers[0]).toMatchObject({ number: v.voucher.number, accountCode: "6300", accountName: expect.any(String), hasReceipt: true, amount: "80.00" });
+    expect(vouchers.find((x) => x.justification)?.hasReceipt).toBe(false);
+    expect((await listCounts(floatId)).map((c) => c.status)).toEqual(["MATCHED", "ACCEPTED"]);
+
+    await expect(updateFloat(floatId, { custodianId: treasurer.id }, fd.actor)).rejects.toMatchObject({ code: "SOD_VIOLATION" });
+    await expect(createFloat(entity.id, { name: "Treasurer box", custodianId: treasurer.id, floatAmount: "100.00", maxVoucher: "50.00" }, fd.actor)).rejects.toMatchObject({ code: "SOD_VIOLATION" });
+    const balance = (await floatSummary(floatId))!.balance;
+    await expect(updateFloat(floatId, { floatAmount: "100.00", maxVoucher: "50.00" }, fd.actor)).rejects.toThrow(/bank the extra/);
+    await expect(updateFloat(floatId, { active: false }, fd.actor)).rejects.toMatchObject({ code: "FLOAT_NOT_EMPTY" });
+    const renamed = await updateFloat(floatId, { name: "Accra office cash box", maxVoucher: "150.00" }, fd.actor);
+    expect(renamed).toMatchObject({ name: "Accra office cash box", active: true });
+
+    // An empty box can be closed, and then takes no vouchers.
+    const empty = await createFloat(entity.id, { name: "Kumasi office", custodianId: custodian.id, floatAmount: "100.00", maxVoucher: "50.00" }, fd.actor);
+    expect((await updateFloat(empty.id, { active: false }, fd.actor)).active).toBe(false);
+    await expect(recordVoucher(empty.id, { voucherDate: "2026-11-19", payee: "x", description: "Closed box", amount: "5.00", accountId: acct["6300"] }, custodian.actor)).rejects.toMatchObject({ code: "FLOAT_CLOSED" });
+    expect(balance).not.toBe("0.00");
   });
 });

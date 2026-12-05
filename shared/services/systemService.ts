@@ -9,7 +9,7 @@
  *   a typed getter/setter pair for `maintenance_mode` and feature flags.
  */
 
-import { desc, eq, and, inArray } from "drizzle-orm";
+import { desc, eq, and, inArray, gte, lt, ilike, or, count, type SQL } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import redisClient from "@/configs/redis";
 import emailer from "@/configs/emailer";
@@ -801,6 +801,65 @@ export async function listAuditLog(
     statusCode: r.statusCode,
     createdAt: r.createdAt.toISOString(),
   }));
+}
+
+export interface AuditPage {
+  rows: AuditEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/**
+ * The audit log, a page at a time: newest first, optionally between two dates
+ * (YYYY-MM-DD, both days included, UTC — Ghana time) and matching a search
+ * across the action, who did it and what it was done to.
+ */
+export async function searchAuditLog(
+  options: { page?: number; pageSize?: number; from?: string; to?: string; q?: string } = {},
+): Promise<AuditPage> {
+  const page = Math.max(options.page ?? 1, 1);
+  const pageSize = Math.min(Math.max(options.pageSize ?? 20, 1), 100);
+  const filters: SQL[] = [];
+  if (options.from) filters.push(gte(schema.AuditLogs.createdAt, new Date(`${options.from}T00:00:00Z`)));
+  if (options.to) {
+    const end = new Date(`${options.to}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() + 1);
+    filters.push(lt(schema.AuditLogs.createdAt, end));
+  }
+  const q = options.q?.trim();
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    filters.push(or(ilike(schema.AuditLogs.action, like), ilike(schema.AuditLogs.actorEmail, like), ilike(schema.AuditLogs.target, like))!);
+  }
+  const where = filters.length ? and(...filters) : undefined;
+
+  const [rows, [{ n }]] = await Promise.all([
+    dbClient.db
+      .select({
+        id: schema.AuditLogs.id,
+        actorEmail: schema.AuditLogs.actorEmail,
+        action: schema.AuditLogs.action,
+        target: schema.AuditLogs.target,
+        metadata: schema.AuditLogs.metadata,
+        sourceIp: schema.AuditLogs.sourceIp,
+        statusCode: schema.AuditLogs.statusCode,
+        createdAt: schema.AuditLogs.createdAt,
+      })
+      .from(schema.AuditLogs)
+      .where(where)
+      .orderBy(desc(schema.AuditLogs.createdAt), desc(schema.AuditLogs.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize),
+    dbClient.db.select({ n: count() }).from(schema.AuditLogs).where(where),
+  ]);
+
+  return {
+    rows: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+    total: Number(n),
+    page,
+    pageSize,
+  };
 }
 
 // ─── Service surface metadata ────────────────────────────────────────────

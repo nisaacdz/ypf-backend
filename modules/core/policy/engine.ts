@@ -8,7 +8,7 @@
  *   3. passes every ABAC rule on the permission.
  */
 import { getPermission, getRole, requiredAal, stepUpSeconds, type ScopeType } from "./registry";
-import { hasFreshStepUp, type SessionAuthState } from "../identity/assurance";
+import { stepUpDenial, type SessionAuthState } from "../identity/assurance";
 
 export interface Scope {
   type: ScopeType;
@@ -83,9 +83,9 @@ export function evaluate(subject: Subject, permission: string, ctx: PolicyContex
       if (ctx.auth) {
         if (ctx.auth.aal < requiredAal(def)) return { allowed: false, reason: "MFA_REQUIRED", grant };
         const window = stepUpSeconds(def);
-        if (window !== null && !hasFreshStepUp(ctx.auth, window, now)) {
-          return { allowed: false, reason: "STEP_UP_REQUIRED", grant };
-        }
+        // The approval PIN for apps that use it (Finance), else the authenticator.
+        const needs = window === null ? null : stepUpDenial(ctx.auth, permission, window, now);
+        if (needs) return { allowed: false, reason: needs, grant };
       }
       return { allowed: true, reason: null, grant };
     }

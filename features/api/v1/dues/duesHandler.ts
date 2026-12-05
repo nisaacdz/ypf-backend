@@ -4,7 +4,6 @@ import {
   GetMemberDuesPaymentsQuerySchema,
   GetDuesQuerySchema,
   RecordOfflineDuesPaymentSchema,
-  SetDuesPolicySchema,
   TriggerDuesReminderSchema,
 } from "./schemas";
 import {
@@ -72,25 +71,6 @@ export async function initiateDuesPayment(
 export async function getDuesPolicy(): Promise<ApiResponse<duesService.DuesPolicy | null>> {
   const policy = await duesService.getActiveDuesPolicy();
   return { success: true, data: policy };
-}
-
-/**
- * Replaces the active dues policy with new amount/currency. Super-admin only.
- */
-export async function setDuesPolicy(
-  body: z.infer<typeof SetDuesPolicySchema>,
-  user: AuthenticatedUser,
-): Promise<ApiResponse<duesService.DuesPolicy>> {
-  const policy = await duesService.setDuesPolicy({
-    amount: body.amount,
-    currency: body.currency,
-    createdBy: user.constituentId,
-  });
-  return {
-    success: true,
-    message: "Dues policy updated",
-    data: policy,
-  };
 }
 
 /**

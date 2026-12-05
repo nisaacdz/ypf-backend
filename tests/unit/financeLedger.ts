@@ -165,7 +165,7 @@ describe("revenue posting rules", () => {
 
   it("manual receipts go to cash, MoMo or bank by method", () => {
     const manual = { ...base, provider: "MANUAL", donationId: "d1" };
-    expect(classifyTransaction({ ...manual, method: "CASH" })).toMatchObject({ debitAccountCode: "1101" });
+    expect(classifyTransaction({ ...manual, method: "CASH" })).toMatchObject({ debitAccountCode: "1102" });
     expect(classifyTransaction({ ...manual, method: "MOBILE_MONEY" })).toMatchObject({ debitAccountCode: "1120" });
     expect(classifyTransaction({ ...manual, method: "BANK_TRANSFER" })).toMatchObject({ debitAccountCode: "1110" });
   });

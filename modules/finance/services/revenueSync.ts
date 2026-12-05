@@ -5,6 +5,7 @@
  * untouched.
  *
  *  COMPLETED → Dr cash/clearing account  Cr revenue (fund + dimensions)
+ *              (cash collected in person goes to 1102 until it is banked)
  *  REFUNDED  → receipt reversed (posting the receipt first if it was never posted)
  *
  * Safe to run any time: postings are idempotent per transaction. Nothing is
@@ -61,7 +62,7 @@ export function classifyTransaction(t: SubledgerTransaction): RevenuePosting | {
     t.provider === "PAYSTACK"
       ? POSTING_ACCOUNTS.PAYSTACK_CLEARING
       : t.method === "CASH"
-        ? POSTING_ACCOUNTS.PETTY_CASH
+        ? POSTING_ACCOUNTS.CASH_AWAITING_DEPOSIT // collected in person; banked later
         : t.method === "MOBILE_MONEY"
           ? POSTING_ACCOUNTS.MOMO
           : POSTING_ACCOUNTS.BANK;

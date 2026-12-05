@@ -26,8 +26,12 @@ import {
   getVendor,
   proposePaymentMethod,
   revealPaymentNumber,
+  blockVendor,
+  unblockVendor,
+  updateVendor,
   verifyVendor,
 } from "@/modules/finance/services/vendors";
+import { freeToPay, vendorHistory } from "@/modules/finance/services/payments";
 import { confirmTaxCode } from "@/modules/finance/services/taxes";
 import { apAging, createBill, decideBill, getBill, submitBill, updateBill } from "@/modules/finance/services/bills";
 import { createSpendRequest, decideSpendRequest, submitSpendRequest } from "@/modules/finance/services/spendRequests";
@@ -211,5 +215,39 @@ describe("suppliers, payment details and bills", () => {
     // Accountants can't reveal numbers or approve changes.
     const [m] = await dbClient.db.select().from(VendorPaymentMethods).where(eq(VendorPaymentMethods.vendorId, vendorId));
     await request(server).post(`/api/v1/finance/vendor-payment-details/${m.id}/reveal?entity=${code}`).set("Cookie", cookie).send({ reason: "curious" }).expect(403);
+  });
+
+  it("editing a supplier: contact changes keep it active, a new legal name needs verifying again; blocks can be lifted", async () => {
+    const v = await createVendor(entity.id, { legalName: "Ama Events", kind: "COMPANY", whtCategory: "SERVICES" }, accountant.actor);
+    await verifyVendor(v.id, "Checked RGD certificate", treasurer.actor);
+    expect(await updateVendor(v.id, { email: "hello@amaevents.test", phone: "0244000000" }, accountant.actor)).toMatchObject({ status: "ACTIVE", email: "hello@amaevents.test" });
+    expect(await updateVendor(v.id, { legalName: "Ama Events and Rentals" }, accountant.actor)).toMatchObject({ status: "PENDING_VERIFICATION", verifiedBy: null });
+    await blockVendor(v.id, "Disputed invoice under review", treasurer.actor);
+    await expect(unblockVendor(v.id, "x", treasurer.actor)).resolves.toMatchObject({ status: "PENDING_VERIFICATION" });
+    await expect(unblockVendor(v.id, "Again please", treasurer.actor)).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("what's free to pay on a bill, and a supplier's history", async () => {
+    expect((await freeToPay([billId])).get(billId)).toBe("1000.00");
+    const h = await vendorHistory(entity.id, vendorId);
+    expect(h.owed).toBe("2500.00");
+    expect(h.bills.some((b) => b.id === billId)).toBe(true);
+    expect(h.paidThisYear).toBe("0.00");
+  });
+
+  it("serves payable bills, suppliers with their payment details, and people's names over HTTP", async () => {
+    const s = await createSession({ constituentId: accountant.id, userId: randomUUID() });
+    await dbClient.db.transaction((t) => markMfaVerified(t, s.id, "TOTP"));
+    const cookie = `access_token=${encodeData({ id: randomUUID(), constituentId: accountant.id, email: accountant.email, fullName: "A", roles: [], profiles: ["MEMBER"], sid: s.id }, { expiresIn: "1h" })}`;
+    const payable = await request(server).get(`/api/v1/finance/bills/payable?entity=${code}`).set("Cookie", cookie).expect(200);
+    expect(payable.body.data.find((b: { id: string }) => b.id === billId)).toMatchObject({ freeToPay: "1000.00", invoiceFile: null });
+    const one = await request(server).get(`/api/v1/finance/bills/${billId}?entity=${code}`).set("Cookie", cookie).expect(200);
+    expect(one.body.data).toMatchObject({ freeToPay: "1000.00", amountPaid: "0.00" });
+    const list = await request(server).get(`/api/v1/finance/vendors?entity=${code}`).set("Cookie", cookie).expect(200);
+    expect(list.body.data.find((v: { id: string }) => v.id === vendorId).paymentMethods.length).toBeGreaterThan(0);
+    expect(JSON.stringify(list.body)).not.toMatch(/enc:v1|numberBidx|tinEnc/);
+    const people = await request(server).get(`/api/v1/finance/people?entity=${code}`).set("Cookie", cookie).expect(200);
+    expect(people.body.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: accountant.id, name: "Pay accountant", financeRole: true })]));
+    expect(people.body.data.find((p: { id: string }) => p.id === treasurer.id)?.email).toBeTruthy();
   });
 });

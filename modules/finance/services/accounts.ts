@@ -2,10 +2,10 @@
  * Chart of accounts and funds maintenance. Structural fields of an account
  * (type, normal balance) can't change once it has postings.
  */
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
-import { recordAuditEvent, type Actor, type RequestContext } from "@/modules/core/public";
+import { recordAuditEvent, type Actor, type DbOrTx, type RequestContext } from "@/modules/core/public";
 import { Accounts, Funds, JournalLines } from "../db/schema";
 import { DIMENSIONS } from "../domain/journal";
 import { defaultNormalBalance } from "../domain/coaTemplate";
@@ -121,4 +121,24 @@ export async function createFund(
     await recordAuditEvent(tx, { actor, module: "finance", action: "fund.created", resource: { type: "fund", id: row.id }, after: row, request });
     return row;
   });
+}
+
+/**
+ * Lines on accounts that must carry a fund (income, spending, net assets) but
+ * name none go to the entity's General fund (GEN): money not given for a
+ * purpose is unrestricted. Restricted funds are only ever used when chosen.
+ */
+export async function withDefaultFund<L extends { accountId: string; fundId?: string | null }>(
+  db: DbOrTx,
+  entityId: string,
+  lines: L[],
+): Promise<L[]> {
+  if (lines.every((l) => l.fundId)) return lines;
+  const ids = [...new Set(lines.map((l) => l.accountId))];
+  const accounts = await db.select({ id: Accounts.id, requiredDims: Accounts.requiredDims }).from(Accounts).where(and(eq(Accounts.entityId, entityId), inArray(Accounts.id, ids)));
+  const needsFund = new Set(accounts.filter((a) => (a.requiredDims ?? []).includes("fund")).map((a) => a.id));
+  if (!lines.some((l) => !l.fundId && needsFund.has(l.accountId))) return lines;
+  const [gen] = await db.select({ id: Funds.id }).from(Funds).where(and(eq(Funds.entityId, entityId), eq(Funds.code, "GEN"), eq(Funds.active, true)));
+  if (!gen) throw new ApiError("Choose a fund for each line (there's no active General fund)", 422, "FUND_REQUIRED");
+  return lines.map((l) => (!l.fundId && needsFund.has(l.accountId) ? { ...l, fundId: gen.id } : l));
 }

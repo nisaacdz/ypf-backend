@@ -59,6 +59,10 @@ const DENIAL_MESSAGES: Record<string, { status: number; message: string }> = {
     status: 403,
     message: "For your security, confirm it's you with your authenticator app to continue.",
   },
+  PIN_REQUIRED: {
+    status: 403,
+    message: "Enter your approval PIN to continue.",
+  },
 };
 
 export function requirePermission(permission: string, resolve?: ContextResolver) {

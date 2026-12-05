@@ -26,6 +26,20 @@ import {
 import { Visitors, ADMIN, MEMBER, anyOf } from "@/configs/authorizer";
 import z from "zod";
 import logger from "@/configs/logger";
+import { cacheKeyOf, limitMember, limitMemberDetail, seesPersonalDetails } from "./visibility";
+
+/** A cached response (without the cache's timestamp), or null. */
+async function cached(key: string): Promise<unknown | null> {
+  try {
+    const hit = (await redisClient.getCache(key)) as ({ timestamp?: number } & Record<string, unknown>) | null;
+    if (!hit) return null;
+    const { timestamp: _t, ...response } = hit;
+    return response;
+  } catch (err) {
+    logger.warn(err, "Error while reading from redis");
+    return null;
+  }
+}
 
 const membersRouter = Router();
 
@@ -34,14 +48,21 @@ membersRouter.get(
   authenticateLax,
   authorize(Visitors.hasProfile("MEMBER", "ADMIN")),
   validateQuery(GetMembersQuerySchema),
-  redisCacheEarlyReturn,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const response = await membersHandler.getMembers(req.Query);
-      redisClient.setResponseCache(req.CacheKey, response, 60).catch((err) => {
-        logger.error(err, `Failed to set cache for ${req.CacheKey}`);
-      });
-      res.status(200).json(response);
+      const full = await seesPersonalDetails(req);
+      // Ordinary members see active members only (see ./visibility).
+      if (!full) (req.Query as { status?: string }).status = "ACTIVE";
+      // The full answer is cached once per query and trimmed per caller.
+      const key = cacheKeyOf(req);
+      let response = (await cached(key)) as Awaited<ReturnType<typeof membersHandler.getMembers>> | null;
+      if (!response) {
+        response = await membersHandler.getMembers(req.Query);
+        redisClient.setResponseCache(key, response, 60).catch((err) => {
+          logger.error(err, `Failed to set cache for ${key}`);
+        });
+      }
+      res.status(200).json(full || !response.data ? response : { ...response, data: { ...response.data, items: response.data.items.map(limitMember) } });
     } catch (error) {
       next(error);
     }
@@ -92,14 +113,19 @@ membersRouter.get(
   authenticateLax,
   authorize(Visitors.hasProfile("MEMBER", "ADMIN")),
   validateParams(z.object({ constituentId: z.uuid("Member not found") }), 404),
-  redisCacheEarlyReturn,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const response = await membersHandler.getMember(req.Params.constituentId);
-      redisClient.setResponseCache(req.CacheKey, response, 60).catch((err) => {
-        logger.error(err, `Failed to set cache for ${req.CacheKey}`);
-      });
-      res.status(200).json(response);
+      const key = cacheKeyOf(req);
+      let response = (await cached(key)) as Awaited<ReturnType<typeof membersHandler.getMember>> | null;
+      if (!response) {
+        response = await membersHandler.getMember(req.Params.constituentId);
+        redisClient.setResponseCache(key, response, 60).catch((err) => {
+          logger.error(err, `Failed to set cache for ${key}`);
+        });
+      }
+      const own = req.User?.constituentId === req.Params.constituentId;
+      const full = own || (await seesPersonalDetails(req));
+      res.status(200).json(full || !response.data ? response : { ...response, data: limitMemberDetail(response.data) });
     } catch (error) {
       next(error);
     }

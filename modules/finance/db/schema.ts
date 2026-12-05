@@ -26,6 +26,7 @@ import {
   integer,
   jsonb,
   numeric,
+  primaryKey,
   pgSchema,
   text,
   timestamp,
@@ -125,6 +126,10 @@ export const Funds = fin.table(
     // UNRESTRICTED | TEMP_PURPOSE | TEMP_TIME | PERMANENT
     restriction: text().notNull(),
     purpose: text(),
+    // Donor grants: who gave it, the programme it pays for, what was promised.
+    donor: text(),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    pledged: money("pledged"),
     startDate: date("start_date", { mode: "string" }),
     endDate: date("end_date", { mode: "string" }),
     active: boolean().notNull().default(true),
@@ -297,6 +302,9 @@ export const BudgetLines = fin.table(
     committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
     departmentId: uuid("department_id"),
     note: text(),
+    // Planned spending per month, Jan–Dec (12 decimal strings summing to
+    // amount). Null = spread evenly. Informational: control is annual.
+    phasing: jsonb().$type<string[]>(),
   },
   (t) => [
     uniqueIndex("budget_lines_key_unique").on(
@@ -437,6 +445,11 @@ export const Receipts = fin.table(
     total: money("total"),
     currency: text(),
     receiptNumber: text("receipt_number"),
+    // The uploader's file name (display only; never used as a path).
+    fileName: text("file_name"),
+    // RECEIPT (read by AI, backs a claim line or bill) | ATTACHMENT (a quote
+    // or note on a request; not read, never a receipt)
+    purpose: text().notNull().default("RECEIPT"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -444,6 +457,188 @@ export const Receipts = fin.table(
     index("receipts_entity_created_idx").on(t.entityId, t.createdAt),
   ],
 );
+
+/**
+ * Supporting files on a document (quotes, pro-forma invoices, programme
+ * notes) on spend requests and cash advances. Files are stored as receipts
+ * with purpose ATTACHMENT; this links them. Links are only added or removed
+ * while the document is a draft (enforced in the services).
+ */
+export const DocumentAttachments = fin.table(
+  "document_attachments",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    docType: text("doc_type").notNull(), // finance.spend_request | finance.cash_advance
+    docId: uuid("doc_id").notNull(),
+    receiptId: uuid("receipt_id")
+      .notNull()
+      .references(() => Receipts.id, { onDelete: "restrict" }),
+    addedBy: uuid("added_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("document_attachments_unique").on(t.docType, t.docId, t.receiptId),
+    index("document_attachments_doc_idx").on(t.docType, t.docId),
+  ],
+);
+
+// ─── Money received by hand ─────────────────────────────────────────────────
+// Dues, donations and shop sales paid in cash, by cheque, bank transfer or
+// MoMo outside the website, recorded by finance with an official receipt
+// number. Dues and donations are also written to the website's sub-ledger
+// (finance.financial_transactions, provider MANUAL; subledger_tx_id) so the
+// member's and donor's history shows them. Voiding reverses the posting.
+export const IncomeReceipts = fin.table(
+  "income_receipts",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    kind: text().notNull(), // DUES | DONATION | SALE
+    receiptNo: text("receipt_no").notNull().unique(), // RC-GH-2026-000001
+    subledgerTxId: uuid("subledger_tx_id"),
+    payerName: text("payer_name").notNull(),
+    payerEmail: text("payer_email"),
+    payerPhone: text("payer_phone"),
+    donorType: text("donor_type"), // INDIVIDUAL | ORGANISATION | ANONYMOUS
+    memberId: uuid("member_id"),
+    projectId: uuid("project_id").references(() => Projects.id, { onDelete: "restrict" }),
+    purpose: text(),
+    items: jsonb().$type<{ productId: string; sku: string; name: string; variant: string | null; qty: number; unitPrice: string; amount: string }[]>(),
+    amount: money("amount").notNull(),
+    channel: text().notNull(), // CASH | CHEQUE | BANK | MOMO
+    reference: text().notNull(),
+    receivedOn: date("received_on", { mode: "string" }).notNull(),
+    note: text(),
+    status: text().notNull().default("RECEIVED"), // RECEIVED | VOIDED
+    recordedBy: uuid("recorded_by").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).defaultNow().notNull(),
+    journalEntryId: uuid("journal_entry_id"),
+    voidedBy: uuid("voided_by"),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidReason: text("void_reason"),
+  },
+  (t) => [
+    index("income_receipts_entity_kind_idx").on(t.entityId, t.kind, t.receivedOn),
+    // The same bank, MoMo or cheque reference can't be recorded twice.
+    uniqueIndex("income_receipts_reference_unique")
+      .on(t.entityId, t.channel, sql`upper(${t.reference})`)
+      .where(sql`channel <> 'CASH' AND status <> 'VOIDED'`),
+  ],
+);
+
+// ─── Notifications ──────────────────────────────────────────────────────────
+// Notifications are worked out when asked for (approvals waiting, decisions
+// on your documents, approvals handed to you, voided receipts); this keeps
+// which ones each person has read, by their stable key.
+export const NotificationReads = fin.table(
+  "notification_reads",
+  {
+    constituentId: uuid("constituent_id").notNull(),
+    key: text().notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.constituentId, t.key] })],
+);
+
+// A nudge to the approvers of a request that's waiting (at most once a day).
+export const ApprovalReminders = fin.table(
+  "approval_reminders",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    instanceId: uuid("instance_id").notNull(),
+    sentBy: uuid("sent_by").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("approval_reminders_instance_idx").on(t.instanceId, t.sentAt)],
+);
+
+// ─── Oversight notes ────────────────────────────────────────────────────────
+// The board and the UMS super admin look over what Finance did (the audit
+// trail): they mark items reviewed or ask about them, and Finance answers.
+// Append-only; an item's status is its latest note.
+export const OversightNotes = fin.table(
+  "oversight_notes",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    auditEventId: uuid("audit_event_id").notNull(),
+    kind: text().notNull(), // QUERY | ANSWER | REVIEWED
+    text: text().notNull().default(""),
+    by: uuid().notNull(),
+    at: timestamp({ withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("oversight_notes_event_idx").on(t.auditEventId, t.at)],
+);
+
+// ─── Budget moves (virements) ───────────────────────────────────────────────
+// Moving money from one line of the approved budget to another. Someone asks,
+// the Finance Director (not the asker) approves with step-up; then both line
+// amounts change in one transaction.
+export const BudgetVirements = fin.table(
+  "budget_virements",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    budgetId: uuid("budget_id")
+      .notNull()
+      .references(() => Budgets.id, { onDelete: "restrict" }),
+    fromLineId: uuid("from_line_id").notNull(),
+    toLineId: uuid("to_line_id").notNull(),
+    amount: money("amount").notNull(),
+    reason: text().notNull(),
+    status: text().notNull().default("PENDING"), // PENDING | APPROVED | REJECTED
+    requestedBy: uuid("requested_by").notNull(),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
+    decidedBy: uuid("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    comment: text(),
+  },
+  (t) => [index("budget_virements_budget_idx").on(t.budgetId, t.requestedAt)],
+);
+
+// ─── Bank reconciliation ────────────────────────────────────────────────────
+// A bank, MoMo or Paystack statement checked against the books up to a date:
+// prepared by one person, signed off by another. Each journal line can be
+// matched to a statement once (reconciled_lines).
+export const BankReconciliations = fin.table(
+  "bank_reconciliations",
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entityId: uuid("entity_id")
+      .notNull()
+      .references(() => LegalEntities.id, { onDelete: "restrict" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => Accounts.id, { onDelete: "restrict" }),
+    statementDate: date("statement_date", { mode: "string" }).notNull(),
+    statementBalance: money("statement_balance").notNull(),
+    bookBalance: money("book_balance").notNull(),
+    difference: money("difference").notNull(),
+    matchedCount: integer("matched_count").notNull().default(0),
+    // Statement lines with no entry in the books yet: [{ date, description, amount }]
+    unexplained: jsonb().$type<{ date: string; description: string; amount: string }[]>().notNull().default([]),
+    notOnStatement: integer("not_on_statement").notNull().default(0),
+    status: text().notNull().default("PREPARED"), // PREPARED | REVIEWED
+    note: text(),
+    preparedBy: uuid("prepared_by").notNull(),
+    preparedAt: timestamp("prepared_at", { withTimezone: true }).defaultNow().notNull(),
+    reviewedBy: uuid("reviewed_by"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  },
+  (t) => [index("bank_reconciliations_account_idx").on(t.entityId, t.accountId, t.statementDate)],
+);
+
+export const ReconciledLines = fin.table("reconciled_lines", {
+  // No foreign key: journal lines are immutable (triggers), and a key here
+  // would change how the ledger's protections report a refused TRUNCATE.
+  journalLineId: uuid("journal_line_id").primaryKey(),
+  reconciliationId: uuid("reconciliation_id")
+    .notNull()
+    .references(() => BankReconciliations.id, { onDelete: "cascade" }),
+});
 
 // ─── Expense claims ─────────────────────────────────────────────────────────
 export const ExpenseClaims = fin.table(
@@ -614,6 +809,9 @@ export const PettyCashVouchers = fin.table(
     committeeId: uuid("committee_id").references(() => Committees.id, { onDelete: "restrict" }),
     departmentId: uuid("department_id"),
     receiptId: uuid("receipt_id").references(() => Receipts.id, { onDelete: "restrict" }),
+    // The custodian kept the paper receipt in the cash box (checked at counts
+    // and audits) instead of uploading a photo.
+    receiptKept: boolean("receipt_kept").notNull().default(false),
     justification: text(),
     flags: jsonb(),
     journalEntryId: uuid("journal_entry_id"),

@@ -1,29 +1,35 @@
 /**
- * YPF Studio permissions and roles. Role keys match the Studio app
- * (ypf-studio/lib/permissions.ts). Permission keys follow the backend's
- * module.resource.action rule, so some differ from the app's display keys
- * ("studio.upload" = "studio.media.upload", "studio.edit" =
- * "studio.media.edit", "studio.approve" = "studio.content.approve",
- * "studio.publish" = "studio.content.publish", "studio.ai.budget" =
- * "studio.ai.manage_budget", "studio.settings" = "studio.settings.manage").
+ * YPF Studio (media team) permissions and roles.
+ *
+ * The Studio screens (ypf-studio) already use these strings; registering them
+ * here makes the roles grantable and checkable before the Studio endpoints
+ * exist. Design: ../../../studio-management/03-SRS.md §1.
+ *
+ * Every Studio permission needs an MFA-verified session (core rule for
+ * "studio"). Volunteers are granted at chapter or project scope with an end
+ * date, so they only ever see and edit their own chapter's or project's work.
  */
-import { definePermission, defineRole } from "@/modules/core/public";
+import { CoreRoles, defineRole, definePermission, extendRole, notCreator } from "@/modules/core/public";
+
+let registered = false;
 
 export const StudioPermissions = {
   LIBRARY_READ: "studio.library.read",
-  MEDIA_UPLOAD: "studio.media.upload",
+  UPLOAD: "studio.media.upload",
   CONSENT_EDIT: "studio.consent.edit",
   CONSENT_WITHDRAW: "studio.consent.withdraw",
-  MEDIA_EDIT: "studio.media.edit",
+  EDIT: "studio.media.edit",
+  BRAND_DRAFT: "studio.brand.draft",
   BRAND_MANAGE: "studio.brand.manage",
-  CONTENT_APPROVE: "studio.content.approve",
-  CONTENT_PUBLISH: "studio.content.publish",
+  APPROVE: "studio.posts.approve",
+  PUBLISH: "studio.posts.publish",
   ACCOUNTS_CONNECT: "studio.accounts.connect",
   REQUESTS_ASSIGN: "studio.requests.assign",
   VOLUNTEERS_MANAGE: "studio.volunteers.manage",
-  AI_MANAGE_BUDGET: "studio.ai.manage_budget",
+  AI_BUDGET: "studio.ai.budget",
   AUDIT_READ: "studio.audit.read",
-  SETTINGS_MANAGE: "studio.settings.manage",
+  SETTINGS: "studio.settings.manage",
+  ROLES_REQUEST: "studio.roles.request",
 } as const;
 
 export const StudioRoles = {
@@ -36,44 +42,100 @@ export const StudioRoles = {
   AUDITOR: "studio.auditor",
 } as const;
 
-let registered = false;
-
 export function registerStudioPolicies(): void {
   if (registered) return;
   registered = true;
+
   const P = StudioPermissions;
-  const describe: Record<string, string> = {
-    [P.LIBRARY_READ]: "Browse the media library",
-    [P.MEDIA_UPLOAD]: "Upload photos and video",
-    [P.CONSENT_EDIT]: "Record and update consent",
-    [P.CONSENT_WITHDRAW]: "Withdraw consent and pull affected media",
-    [P.MEDIA_EDIT]: "Edit photos, designs and video",
-    [P.BRAND_MANAGE]: "Manage the brand kit",
-    [P.CONTENT_APPROVE]: "Approve content for publishing",
-    [P.CONTENT_PUBLISH]: "Publish and schedule content",
-    [P.ACCOUNTS_CONNECT]: "Connect social media accounts",
-    [P.REQUESTS_ASSIGN]: "Assign media requests",
-    [P.VOLUNTEERS_MANAGE]: "Give and remove volunteer access",
-    [P.AI_MANAGE_BUDGET]: "Set the AI spending budget",
-    [P.AUDIT_READ]: "Read the Studio audit trail",
-    [P.SETTINGS_MANAGE]: "Change Studio settings",
-  };
-  // Publishing goes out under YPF's name and consent withdrawal is a
-  // safeguarding action: both need a fresh step-up.
-  const stepUp = new Set<string>([P.CONTENT_PUBLISH, P.CONSENT_WITHDRAW, P.ACCOUNTS_CONNECT]);
-  for (const key of Object.values(P)) {
-    definePermission({ key, module: "studio", description: describe[key], stepUp: stepUp.has(key) || undefined });
-  }
+  definePermission({ key: P.LIBRARY_READ, module: "studio", description: "Browse the media library" });
+  definePermission({ key: P.UPLOAD, module: "studio", description: "Upload photos and video" });
+  definePermission({ key: P.CONSENT_EDIT, module: "studio", description: "Record and edit consent for people in media" });
+  definePermission({
+    key: P.CONSENT_WITHDRAW,
+    module: "studio",
+    description: "Withdraw consent and force a takedown everywhere it was posted",
+    stepUp: true,
+  });
+  definePermission({ key: P.EDIT, module: "studio", description: "Use the photo, video and design editors" });
+  definePermission({
+    key: P.BRAND_DRAFT,
+    module: "studio",
+    description: "Propose changes to the brand kit and templates; the comms lead approves them",
+  });
+  definePermission({
+    key: P.BRAND_MANAGE,
+    module: "studio",
+    description: "Change the brand kit, lock templates and approve proposed changes (not your own)",
+    rules: [notCreator()],
+  });
+  definePermission({ key: P.APPROVE, module: "studio", description: "Approve work for publishing (never your own)", rules: [notCreator()] });
+  definePermission({ key: P.PUBLISH, module: "studio", description: "Publish or schedule approved posts" });
+  definePermission({ key: P.ACCOUNTS_CONNECT, module: "studio", description: "Connect and disconnect YPF's social accounts", stepUp: true });
+  definePermission({ key: P.REQUESTS_ASSIGN, module: "studio", description: "Assign media requests from other teams" });
+  definePermission({ key: P.VOLUNTEERS_MANAGE, module: "studio", description: "Invite volunteer designers and set their chapter and end date" });
+  definePermission({ key: P.AI_BUDGET, module: "studio", description: "Set the AI budget and prices", stepUp: true });
+  definePermission({ key: P.AUDIT_READ, module: "studio", description: "Read the published log, takedowns, AI spend and audit trail" });
+  definePermission({ key: P.SETTINGS, module: "studio", description: "Change Studio settings" });
+  definePermission({
+    key: P.ROLES_REQUEST,
+    module: "studio",
+    description: "Ask for someone to be given or lose a Studio role; the UMS super admin approves",
+  });
 
-  const scopes = ["global", "project", "chapter"] as const;
-  const role = (key: string, label: string, permissions: string[], sensitive = false) =>
-    defineRole({ key, module: "studio", label, permissions, scopeTypes: [...scopes], sensitive });
+  defineRole({
+    key: StudioRoles.COMMS_LEAD,
+    module: "studio",
+    label: "Comms lead",
+    permissions: Object.values(P).filter((p) => p !== P.BRAND_DRAFT),
+    scopeTypes: ["global", "entity"],
+    sensitive: true,
+  });
+  defineRole({
+    key: StudioRoles.DESIGNER,
+    module: "studio",
+    label: "Designer",
+    permissions: [P.LIBRARY_READ, P.UPLOAD, P.CONSENT_EDIT, P.EDIT, P.BRAND_DRAFT, P.PUBLISH],
+    scopeTypes: ["global", "entity"],
+  });
+  defineRole({
+    key: StudioRoles.CONTRIBUTOR,
+    module: "studio",
+    label: "Contributor",
+    permissions: [P.LIBRARY_READ, P.UPLOAD, P.CONSENT_EDIT, P.EDIT],
+    scopeTypes: ["global", "entity", "project", "chapter"],
+  });
+  defineRole({
+    key: StudioRoles.VOLUNTEER,
+    module: "studio",
+    label: "Volunteer designer (own chapter or project; grant with an end date)",
+    permissions: [P.LIBRARY_READ, P.UPLOAD, P.EDIT],
+    scopeTypes: ["chapter", "project"],
+  });
+  defineRole({
+    key: StudioRoles.REVIEWER,
+    module: "studio",
+    label: "Reviewer",
+    permissions: [P.LIBRARY_READ, P.APPROVE, P.PUBLISH],
+    scopeTypes: ["global", "entity"],
+  });
+  defineRole({
+    key: StudioRoles.SAFEGUARDING,
+    module: "studio",
+    label: "Safeguarding lead",
+    permissions: [P.LIBRARY_READ, P.CONSENT_EDIT, P.CONSENT_WITHDRAW, P.AUDIT_READ],
+    scopeTypes: ["global"],
+    sensitive: true,
+  });
+  defineRole({
+    key: StudioRoles.AUDITOR,
+    module: "studio",
+    label: "Board oversight (read-only)",
+    permissions: [P.LIBRARY_READ, P.AUDIT_READ],
+    scopeTypes: ["global"],
+  });
 
-  role(StudioRoles.COMMS_LEAD, "Comms lead", Object.values(P), true);
-  role(StudioRoles.DESIGNER, "Designer", [P.LIBRARY_READ, P.MEDIA_UPLOAD, P.CONSENT_EDIT, P.MEDIA_EDIT, P.CONTENT_PUBLISH]);
-  role(StudioRoles.CONTRIBUTOR, "Contributor", [P.LIBRARY_READ, P.MEDIA_UPLOAD, P.CONSENT_EDIT, P.MEDIA_EDIT]);
-  role(StudioRoles.VOLUNTEER, "Volunteer designer", [P.LIBRARY_READ, P.MEDIA_UPLOAD, P.MEDIA_EDIT]);
-  role(StudioRoles.REVIEWER, "Reviewer", [P.LIBRARY_READ, P.CONTENT_APPROVE, P.CONTENT_PUBLISH]);
-  role(StudioRoles.SAFEGUARDING, "Safeguarding lead", [P.LIBRARY_READ, P.CONSENT_EDIT, P.CONSENT_WITHDRAW, P.AUDIT_READ], true);
-  role(StudioRoles.AUDITOR, "Board oversight", [P.LIBRARY_READ, P.AUDIT_READ]);
+  // The board reads the published log, takedowns, AI spend and audit, not the
+  // raw library (it holds photos of children).
+  extendRole(CoreRoles.BOARD_MEMBER, "studio", [P.AUDIT_READ]);
+  extendRole(CoreRoles.OVERSIGHT_ADMIN, "studio", [P.AUDIT_READ]);
 }

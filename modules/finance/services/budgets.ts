@@ -59,6 +59,7 @@ function lineRows(budgetId: string, lines: BudgetLineInput[]) {
     accountId: l.accountId,
     amount: l.amount,
     note: l.note ?? null,
+    phasing: l.phasing?.length ? l.phasing.map(normalise) : null,
     ...Object.fromEntries(BUDGET_DIMS.map((d) => [d, l[d] ?? null])),
   }));
 }
@@ -85,7 +86,7 @@ export async function createBudgetDraft(
       const [current] = await tx.select().from(Budgets).where(and(eq(Budgets.fiscalYearId, fy.id), eq(Budgets.status, "APPROVED")));
       if (!current) throw new ApiError(`There's no approved ${input.year} budget to copy`, 404);
       const rows = await tx.select().from(BudgetLines).where(eq(BudgetLines.budgetId, current.id));
-      lines = rows.map((r) => ({ accountId: r.accountId, amount: normalise(r.amount), note: r.note ?? undefined, ...Object.fromEntries(BUDGET_DIMS.map((d) => [d, r[d]])) }));
+      lines = rows.map((r) => ({ accountId: r.accountId, amount: normalise(r.amount), note: r.note ?? undefined, phasing: r.phasing, ...Object.fromEntries(BUDGET_DIMS.map((d) => [d, r[d]])) }));
     }
     await validateLines(tx, entityId, lines);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('fin.budgets'), hashtext(${fy.id}))`);
@@ -100,6 +101,44 @@ export async function createBudgetDraft(
     if (lines.length) await tx.insert(BudgetLines).values(lineRows(budget.id, lines));
     await recordAuditEvent(tx, { actor, module: "finance", action: "budget.drafted", resource: { type: "budget", id: budget.id }, metadata: { year: input.year, version: budget.version, lines: lines.length }, request });
     return budget;
+  });
+}
+
+/**
+ * Changes a draft: its name, control level, notes and (optionally) lines.
+ * Only drafts are editable; approved and pending versions are locked (also
+ * by a DB trigger).
+ */
+export async function updateBudgetDraft(
+  id: string,
+  input: { name?: string; controlLevel?: "HARD" | "SOFT"; notes?: string | null; lines?: BudgetLineInput[] },
+  actor: Actor,
+  request?: RequestContext,
+): Promise<BudgetRow> {
+  return dbClient.db.transaction(async (tx) => {
+    const b = await lockBudgetRow(tx, id);
+    if (b.status !== "DRAFT") throw new ApiError("Only draft budgets can be edited; draft a new version instead", 409, "BUDGET_LOCKED");
+    const patch: Partial<BudgetRow> = {};
+    if (input.name !== undefined) patch.name = input.name;
+    if (input.controlLevel !== undefined) patch.controlLevel = input.controlLevel;
+    if (input.notes !== undefined) patch.notes = input.notes?.trim() || null;
+    const [row] = Object.keys(patch).length ? await tx.update(Budgets).set(patch).where(eq(Budgets.id, id)).returning() : [b];
+    if (input.lines) {
+      await validateLines(tx, b.entityId, input.lines);
+      await tx.delete(BudgetLines).where(eq(BudgetLines.budgetId, id));
+      if (input.lines.length) await tx.insert(BudgetLines).values(lineRows(id, input.lines));
+    }
+    await recordAuditEvent(tx, {
+      actor,
+      module: "finance",
+      action: "budget.draft_updated",
+      resource: { type: "budget", id },
+      before: { name: b.name, controlLevel: b.controlLevel },
+      after: { name: row.name, controlLevel: row.controlLevel },
+      metadata: { lines: input.lines?.length ?? null },
+      request,
+    });
+    return row;
   });
 }
 
@@ -213,8 +252,45 @@ export async function getBudget(id: string) {
   return {
     ...b,
     total: lines.length ? sum(lines.map((l) => normalise(l.line.amount))) : "0.00",
-    lines: lines.map((l) => ({ ...l.line, amount: normalise(l.line.amount), accountCode: l.code, accountName: l.name })),
+    lines: lines.map((l) => ({ ...l.line, amount: normalise(l.line.amount), phasing: l.line.phasing?.map(normalise) ?? null, accountCode: l.code, accountName: l.name })),
   };
+}
+
+/**
+ * A budget with, per line, what was spent so far in its fiscal year (posted
+ * actuals matching the line) and the amount on the same line of the latest
+ * approved budget (earlier year, or earlier version of this year). For the
+ * budget editor.
+ */
+export async function getBudgetWithContext(id: string) {
+  const detail = await getBudget(id);
+  if (!detail) return null;
+  const [fy] = await dbClient.db.select().from(FiscalYears).where(eq(FiscalYears.id, detail.fiscalYearId));
+  const [previous] = await dbClient.db
+    .select({ id: Budgets.id })
+    .from(Budgets)
+    .innerJoin(FiscalYears, eq(Budgets.fiscalYearId, FiscalYears.id))
+    .where(
+      and(
+        eq(Budgets.entityId, detail.entityId),
+        inArray(Budgets.status, ["APPROVED", "SUPERSEDED"]),
+        sql`${Budgets.id} <> ${id}`,
+        sql`(${FiscalYears.year} < ${fy.year} OR (${FiscalYears.year} = ${fy.year} AND ${Budgets.version} < ${detail.version}))`,
+      ),
+    )
+    .orderBy(desc(FiscalYears.year), desc(Budgets.version))
+    .limit(1);
+  const prevLines = previous ? await dbClient.db.select().from(BudgetLines).where(eq(BudgetLines.budgetId, previous.id)) : [];
+  const keyOf = (l: { accountId: string } & Partial<Record<(typeof BUDGET_DIMS)[number], string | null>>) => [l.accountId, ...BUDGET_DIMS.map((d) => l[d] ?? "-")].join("|");
+  const prevByKey = new Map(prevLines.map((l) => [keyOf(l), normalise(l.amount)]));
+  const lines = await Promise.all(
+    detail.lines.map(async (l) => ({
+      ...l,
+      spentThisYear: await actualSpend(dbClient.db, fy, l.accountId, l, splitOf(l)),
+      previous: prevByKey.get(keyOf(l)) ?? null,
+    })),
+  );
+  return { ...detail, year: fy.year, lines };
 }
 
 /** Budget vs actual vs committed for the approved budget of a fiscal year. */
@@ -232,6 +308,7 @@ export async function budgetVsActual(entityId: string, year: number) {
     tb += budgetU; ta += actualU; tc += committedU;
     lines.push({
       budgetLineId: l.id,
+      accountId: l.accountId,
       accountCode: l.accountCode,
       accountName: l.accountName,
       dims: Object.fromEntries(split.map((d) => [d, l[d]])),
