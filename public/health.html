@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Service status · YPF Africa API</title>
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#4C1F78" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <style>
+      /* YPF Africa brand: purple #4C1F78, orange #FF7F0B, teal #005F56 */
+      :root {
+        --purple: #4c1f78;
+        --purple-deep: #2e1149;
+        --purple-soft: #f3eef8;
+        --orange: #ff7f0b;
+        --teal: #005f56;
+        --ink: #1d1626;
+        --ink-2: #5b5366;
+        --ink-3: #8a8394;
+        --line: #e9e4ef;
+        --page: #faf8fc;
+        --up: #12a36b;
+        --up-soft: #e3f6ee;
+        --warn: #d97706;
+        --warn-soft: #fff3e0;
+        --down: #dc2626;
+        --down-soft: #fdecec;
+        --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        background: var(--page);
+        color: var(--ink);
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: inherit; text-decoration: none; }
+      .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+
+      /* Hero */
+      .hero {
+        position: relative;
+        overflow: hidden;
+        color: #fff;
+        padding-bottom: 96px;
+        background:
+          radial-gradient(800px 380px at 90% -20%, rgba(255, 127, 11, 0.25), transparent 60%),
+          radial-gradient(700px 360px at -10% 130%, rgba(0, 95, 86, 0.45), transparent 60%),
+          linear-gradient(160deg, var(--purple) 0%, var(--purple-deep) 100%);
+      }
+      .hero::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+        background-size: 22px 22px;
+        pointer-events: none;
+      }
+      .nav { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center; padding: 20px 0; }
+      .brand { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+      .brand img { width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18); }
+      .brand small { display: block; font-weight: 400; font-size: 12px; color: rgba(255, 255, 255, 0.65); }
+      .nav a.back { font-size: 14px; padding: 8px 14px; border-radius: 999px; color: rgba(255, 255, 255, 0.85); }
+      .nav a.back:hover { background: rgba(255, 255, 255, 0.12); }
+
+      .summary { position: relative; z-index: 1; display: flex; align-items: center; gap: 36px; padding-top: 36px; }
+      .orb { position: relative; flex: none; width: 128px; height: 128px; display: grid; place-items: center; }
+      .orb .core {
+        position: relative;
+        z-index: 2;
+        width: 76px;
+        height: 76px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: #8d84a0;
+        box-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.45), inset 0 -6px 14px rgba(0, 0, 0, 0.15);
+        transition: background 0.5s;
+      }
+      .orb .core svg { width: 34px; height: 34px; color: #fff; }
+      .orb .ring {
+        position: absolute;
+        inset: 26px;
+        border-radius: 50%;
+        border: 2px solid rgba(255, 255, 255, 0.5);
+        opacity: 0;
+        animation: ripple 2.8s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+      }
+      .orb .ring:nth-child(2) { animation-delay: 0.93s; }
+      .orb .ring:nth-child(3) { animation-delay: 1.86s; }
+      @keyframes ripple {
+        0% { transform: scale(0.85); opacity: 0.85; }
+        100% { transform: scale(2.1); opacity: 0; }
+      }
+      body[data-state="up"] .orb .core { background: var(--up); }
+      body[data-state="up"] .orb .ring { border-color: rgba(18, 163, 107, 0.75); }
+      body[data-state="degraded"] .orb .core { background: var(--warn); }
+      body[data-state="degraded"] .orb .ring { border-color: rgba(217, 119, 6, 0.8); animation-duration: 2s; }
+      body[data-state="down"] .orb .core { background: var(--down); }
+      body[data-state="down"] .orb .ring { border-color: rgba(220, 38, 38, 0.85); animation-duration: 1.4s; }
+      body[data-state="checking"] .orb .core svg { animation: spin 1s linear infinite; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+
+      .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--orange); }
+      h1 { margin-top: 6px; font-size: clamp(30px, 4.6vw, 44px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 700; }
+      .lead { margin-top: 10px; color: rgba(255, 255, 255, 0.78); font-size: 16px; }
+      .meta { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 10px; font-size: 13px; }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+      }
+      button.pill { color: #fff; font: inherit; cursor: pointer; transition: background 0.15s; }
+      button.pill:hover { background: rgba(255, 255, 255, 0.2); }
+      button.pill svg { width: 14px; height: 14px; }
+      button.pill.spinning svg { animation: spin 0.8s linear infinite; }
+      .countdown { position: relative; width: 14px; height: 14px; }
+      .countdown circle { fill: none; stroke-width: 3; }
+      .countdown .track { stroke: rgba(255, 255, 255, 0.2); }
+      .countdown .bar { stroke: var(--orange); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; }
+
+      /* Cards */
+      main { position: relative; z-index: 2; margin-top: -60px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+      .card {
+        position: relative;
+        overflow: hidden;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px;
+        box-shadow: 0 1px 2px rgba(29, 22, 38, 0.04), 0 14px 34px -20px rgba(76, 31, 120, 0.3);
+        opacity: 0;
+        transform: translateY(10px);
+        animation: rise 0.5s ease-out forwards;
+      }
+      @keyframes rise { to { opacity: 1; transform: none; } }
+      .card::before {
+        content: "";
+        position: absolute;
+        left: 0; top: 0; bottom: 0;
+        width: 4px;
+        background: var(--line);
+        transition: background 0.4s;
+      }
+      .card[data-state="up"]::before { background: var(--up); }
+      .card[data-state="down"]::before { background: var(--down); }
+      .card-head { display: flex; align-items: center; gap: 12px; }
+      .icon {
+        width: 38px; height: 38px; flex: none;
+        display: grid; place-items: center;
+        border-radius: 10px;
+        background: var(--purple-soft);
+        color: var(--purple);
+      }
+      .icon svg { width: 19px; height: 19px; }
+      .card h3 { font-size: 15px; font-weight: 600; }
+      .card .what { font-size: 13px; color: var(--ink-3); }
+      .side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--purple-soft);
+        color: var(--ink-2);
+        white-space: nowrap;
+      }
+      .state .led { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+      .card[data-state="up"] .state { background: var(--up-soft); color: var(--up); }
+      .card[data-state="up"] .state .led { animation: blink 2.4s ease-in-out infinite; }
+      .card[data-state="down"] .state { background: var(--down-soft); color: var(--down); }
+      .card[data-state="down"] .state .led { animation: blink 0.9s ease-in-out infinite; }
+      @keyframes blink { 50% { opacity: 0.25; } }
+
+      .figures { margin-top: 18px; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+      .latency { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+      .latency small { font-size: 13px; font-weight: 500; color: var(--ink-3); margin-left: 2px; }
+      .latency-label { font-size: 12px; color: var(--ink-3); }
+      .spark { display: flex; align-items: flex-end; gap: 3px; height: 34px; }
+      .spark i {
+        display: block;
+        width: 6px;
+        min-height: 3px;
+        border-radius: 2px 2px 0 0;
+        background: #cbbfe0;
+        transform-origin: bottom;
+        animation: grow 0.4s ease-out;
+      }
+      .spark i:last-child { background: var(--purple); }
+      .spark i.bad { background: var(--down); }
+      @keyframes grow { from { transform: scaleY(0); } }
+
+      /* Skeleton shimmer while the first check runs */
+      .skeleton { position: relative; color: transparent !important; background: #efeaf5; border-radius: 6px; overflow: hidden; }
+      .skeleton::after {
+        content: "";
+        position: absolute; inset: 0;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
+        animation: shimmer 1.2s infinite;
+      }
+      @keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+      /* History strip */
+      .panel { margin-top: 14px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; }
+      .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+      .panel h2 { font-size: 15px; font-weight: 600; }
+      .panel .hint { font-size: 12px; color: var(--ink-3); }
+      .history { margin-top: 14px; display: grid; grid-template-columns: repeat(40, 1fr); gap: 4px; }
+      .history i { height: 30px; border-radius: 4px; background: #efeaf5; transition: background 0.3s; }
+      .history i.up { background: var(--up); }
+      .history i.degraded { background: var(--warn); }
+      .history i.down { background: var(--down); }
+      .history i.new { animation: pop 0.45s ease-out; }
+      @keyframes pop { 0% { transform: scaleY(0.2); } 70% { transform: scaleY(1.1); } 100% { transform: none; } }
+      .legend { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--ink-2); }
+      .legend span { display: inline-flex; align-items: center; gap: 6px; }
+      .legend b { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+      footer { margin-top: 48px; border-top: 1px solid var(--line); padding: 24px 0 36px; font-size: 13px; color: var(--ink-3); }
+      footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+      footer a { color: var(--ink-2); }
+      footer a:hover { color: var(--purple); }
+      footer code { font-family: var(--mono); font-size: 12px; background: var(--purple-soft); color: var(--purple); padding: 2px 6px; border-radius: 5px; }
+
+      @media (max-width: 640px) {
+        .summary { flex-direction: column; align-items: flex-start; gap: 18px; padding-top: 16px; }
+        .orb { width: 104px; height: 104px; }
+        .history { grid-template-columns: repeat(20, 1fr); }
+        .history i:nth-child(-n + 20) { display: none; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; transition: none !important; }
+        .card { opacity: 1; transform: none; }
+      }
+    </style>
+  </head>
+  <body data-state="checking">
+    <header class="hero">
+      <div class="wrap">
+        <nav class="nav" aria-label="Main">
+          <a class="brand" href="/">
+            <img src="/logo.png" alt="YPF Africa" width="38" height="38" />
+            <span>YPF Africa<small>Service status</small></span>
+          </a>
+          <a class="back" href="/">← API home</a>
+        </nav>
+
+        <div class="summary">
+          <div class="orb" aria-hidden="true">
+            <span class="ring"></span><span class="ring"></span><span class="ring"></span>
+            <span class="core" id="orb-icon"></span>
+          </div>
+          <div>
+            <p class="eyebrow">Live status</p>
+            <h1 id="headline" role="status" aria-live="polite">Checking every service…</h1>
+            <p class="lead" id="sublead">This page checks the API and everything it depends on.</p>
+            <div class="meta">
+              <span class="pill" title="Next check">
+                <svg class="countdown" viewBox="0 0 16 16" aria-hidden="true">
+                  <circle class="track" cx="8" cy="8" r="6"></circle>
+                  <circle class="bar" id="countdown-bar" cx="8" cy="8" r="6" stroke-dasharray="37.7" stroke-dashoffset="0"></circle>
+                </svg>
+                <span id="checked">Not checked yet</span>
+              </span>
+              <button class="pill" id="refresh" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+                Check now
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div class="grid" id="cards"></div>
+
+      <section class="panel" aria-labelledby="history-title">
+        <div class="panel-head">
+          <h2 id="history-title">Recent checks</h2>
+          <span class="hint">Since you opened this page · newest on the right</span>
+        </div>
+        <div class="history" id="history" aria-label="Recent check results"></div>
+        <div class="legend">
+          <span><b style="background: var(--up)"></b>All working</span>
+          <span><b style="background: var(--warn)"></b>Some services affected</span>
+          <span><b style="background: var(--down)"></b>API not responding</span>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>© <span id="year">2026</span> Youth Pioneering a Future, Africa</span>
+        <span>For monitors: <code>GET /health</code> and <code>GET /healthz</code> return JSON · <a href="/docs">API docs</a></span>
+      </div>
+    </footer>
+
+    <script>
+      (function () {
+        var EVERY = 30; // seconds between checks
+        var HISTORY = 40;
+        var ICONS = {
+          check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>',
+          warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 16.5v.5"/><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
+          cross: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+          spin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-9-9"/></svg>'
+        };
+        // Friendly names for each dependency /healthz reports.
+        var SERVICES = [
+          { key: "api", name: "API", what: "Answers requests from every app", icon: '<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>' },
+          { key: "db", name: "Database", what: "Members, finance and people records", icon: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>' },
+          { key: "redis", name: "Cache", what: "Sessions and fast lookups", icon: '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>' },
+          { key: "paystack", name: "Payments", what: "Paystack: dues, donations, payouts", icon: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>' },
+          { key: "arkesel", name: "SMS", what: "Arkesel: text messages and codes", icon: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>' }
+        ];
+        var samples = {};
+        SERVICES.forEach(function (s) { samples[s.key] = []; });
+
+        var cards = document.getElementById("cards");
+        SERVICES.forEach(function (s, i) {
+          var el = document.createElement("article");
+          el.className = "card";
+          el.id = "card-" + s.key;
+          el.style.animationDelay = i * 70 + "ms";
+          el.innerHTML =
+            '<div class="card-head">' +
+            '<span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + s.icon + "</svg></span>" +
+            "<div><h3>" + s.name + '</h3><p class="what">' + s.what + "</p></div>" +
+            "</div>" +
+            '<div class="figures"><div><div class="latency skeleton">000<small>ms</small></div><div class="latency-label">Response time</div></div>' +
+            '<div class="side"><span class="state"><span class="led"></span><span class="state-text">Checking</span></span>' +
+            '<div class="spark" aria-hidden="true"></div></div></div>';
+          cards.appendChild(el);
+        });
+
+        var history = document.getElementById("history");
+        for (var h = 0; h < HISTORY; h++) history.appendChild(document.createElement("i"));
+
+        function setCard(key, ok, ms) {
+          var el = document.getElementById("card-" + key);
+          el.setAttribute("data-state", ok ? "up" : "down");
+          el.querySelector(".state-text").textContent = ok ? "Operational" : "Not responding";
+          var lat = el.querySelector(".latency");
+          lat.classList.remove("skeleton");
+          lat.innerHTML = ms == null ? "—" : Math.round(ms) + "<small>ms</small>";
+          var list = samples[key];
+          list.push({ ms: ms || 0, ok: ok });
+          if (list.length > 12) list.shift();
+          var max = Math.max.apply(null, list.map(function (x) { return x.ms; }).concat([1]));
+          el.querySelector(".spark").innerHTML = list
+            .map(function (x) {
+              return '<i class="' + (x.ok ? "" : "bad") + '" style="height:' + Math.max(10, (x.ms / max) * 100) + '%" title="' + Math.round(x.ms) + ' ms"></i>';
+            })
+            .join("");
+        }
+
+        function setOverall(state, text, sub) {
+          document.body.setAttribute("data-state", state);
+          document.getElementById("headline").textContent = text;
+          document.getElementById("sublead").textContent = sub;
+          document.getElementById("orb-icon").innerHTML = state === "up" ? ICONS.check : state === "degraded" ? ICONS.warn : state === "down" ? ICONS.cross : ICONS.spin;
+          var cells = history.children;
+          history.removeChild(cells[0]);
+          var cell = document.createElement("i");
+          cell.className = state + " new";
+          cell.title = new Date().toLocaleTimeString() + " · " + text;
+          history.appendChild(cell);
+        }
+
+        function getJson(url) {
+          var t0 = performance.now();
+          return fetch(url, { cache: "no-store", headers: { Accept: "application/json" } }).then(function (r) {
+            return r.json().then(function (body) { return { status: r.status, body: body, ms: performance.now() - t0 }; });
+          });
+        }
+
+        var busy = false;
+        var left = EVERY;
+        var refreshBtn = document.getElementById("refresh");
+        function check() {
+          if (busy) return;
+          busy = true;
+          refreshBtn.classList.add("spinning");
+          getJson("/health")
+            .then(function (live) {
+              setCard("api", live.status === 200, live.ms);
+              return getJson("/healthz").then(function (ready) {
+                var checks = (ready.body && ready.body.data && ready.body.data.checks) || [];
+                var failing = [];
+                checks.forEach(function (c) {
+                  if (!document.getElementById("card-" + c.name)) return;
+                  setCard(c.name, !!c.ok, c.latencyMs);
+                  if (!c.ok) failing.push(SERVICES.filter(function (s) { return s.key === c.name; })[0].name);
+                });
+                if (!failing.length) setOverall("up", "All systems operational", "Every YPF app can reach the API and the services it relies on.");
+                else setOverall("degraded", "Some services are affected", failing.join(", ") + (failing.length > 1 ? " are" : " is") + " not responding. Everything else is working.");
+              });
+            })
+            .catch(function () {
+              SERVICES.forEach(function (s) { setCard(s.key, false, null); });
+              setOverall("down", "The API is not responding", "The apps can't reach the API right now. We'll keep checking.");
+            })
+            .then(function () {
+              busy = false;
+              refreshBtn.classList.remove("spinning");
+              left = EVERY;
+              document.getElementById("checked").textContent = "Checked " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+            });
+        }
+
+        var bar = document.getElementById("countdown-bar");
+        setInterval(function () {
+          if (document.hidden || busy) return; // no checks while the tab is in the background
+          left -= 1;
+          bar.setAttribute("stroke-dashoffset", String(37.7 * (1 - left / EVERY)));
+          if (left <= 0) check();
+        }, 1000);
+        document.addEventListener("visibilitychange", function () { if (!document.hidden && left <= 0) check(); });
+        refreshBtn.addEventListener("click", check);
+        document.getElementById("year").textContent = String(new Date().getFullYear());
+        document.getElementById("orb-icon").innerHTML = ICONS.spin;
+        check();
+      })();
+    </script>
+  </body>
+</html>
