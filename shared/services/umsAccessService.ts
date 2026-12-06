@@ -49,6 +49,8 @@ export const UMS_ACCESS = {
   ),
   // members: create, edit, status changes → ADMIN.SUPER
   "ums.members.manage": isSuperAdmin,
+  // membership card renewals → super admins and the membership team (HR + admins)
+  "ums.members.renew": anyOf(isSuperAdmin, canAccessHr),
 
   // chapters: list is public; create/delete → admin or Institutional chair
   "ums.chapters.view": isSignedIn,

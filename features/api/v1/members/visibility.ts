@@ -6,7 +6,7 @@
  * with the people whose work needs them: admins, HR, the president and
  * chapter leaders (the People directory, `ums.members.view`) and Finance,
  * which records dues payments. Those details are a member's personal email,
- * WhatsApp number, membership status and dues standing. Your own record is
+ * WhatsApp number, membership status, card renewal date and dues standing. Your own record is
  * always shown in full.
  *
  * Ordinary members see only active members, so the status filter can't be
@@ -28,13 +28,13 @@ export async function seesPersonalDetails(req: Request): Promise<boolean> {
 
 /** A list entry without personal details. */
 export function limitMember(m: YPFMember): YPFMember {
-  const { email: _email, dues: _dues, status: _status, ...rest } = m;
+  const { email: _email, dues: _dues, status: _status, validUntil: _v, renewalRequestedAt: _r, ...rest } = m;
   return rest;
 }
 
 /** A profile without personal details. */
 export function limitMemberDetail(d: YPFMemberDetail): YPFMemberDetail {
-  const { whatsapp: _whatsapp, ...rest } = d;
+  const { whatsapp: _whatsapp, validUntil: _v, renewalRequestedAt: _r, ...rest } = d;
   return rest;
 }
 

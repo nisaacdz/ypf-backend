@@ -1,3 +1,4 @@
+import { addTerm } from "@/shared/services/membershipRenewalService";
 import { getFieldEncryptor } from "@/modules/core/crypto";
 import {
   eq,
@@ -862,6 +863,7 @@ export async function updateMembershipApplicationStatus(
             .values({
               constituentId: updatedBase.constituentId,
               startedAt: new Date(),
+              validUntil: addTerm(new Date()),
             })
             .returning({ id: schema.Members.id })
         )[0].id;

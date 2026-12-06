@@ -74,6 +74,28 @@ class RedisClient {
       logger.error(error, `Error deleting cache for key ${key}`);
     }
   }
+
+  /**
+   * Deletes `prefix` and every cached key beneath it (`prefix?*`, `prefix/*`)
+   * using non-blocking SCAN so list caches with query strings stay fresh.
+   */
+  async delCachePrefix(prefix: string): Promise<void> {
+    if (!this._redis) return;
+    try {
+      const keys = new Set<string>([prefix]);
+      for (const match of [`${prefix}?*`, `${prefix}/*`]) {
+        let cursor = "0";
+        do {
+          const [next, batch] = await this._redis.scan(cursor, "MATCH", match, "COUNT", 100);
+          cursor = next;
+          for (const k of batch) keys.add(k);
+        } while (cursor !== "0");
+      }
+      if (keys.size > 0) await this._redis.del(...keys);
+    } catch (error) {
+      logger.error(error, `Error deleting cache prefix ${prefix}`);
+    }
+  }
 }
 
 const redisClient = new RedisClient();
