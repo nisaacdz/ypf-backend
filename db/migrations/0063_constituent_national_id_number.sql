@@ -1,0 +1,1 @@
+ALTER TABLE "core"."constituents" ADD COLUMN "national_id_number_enc" text;

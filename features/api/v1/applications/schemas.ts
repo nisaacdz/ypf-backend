@@ -81,6 +81,23 @@ const ConsentsSchema = z.preprocess((val) => {
   return val;
 }, ConsentsObject);
 
+/**
+ * Ghana Card number. We take the number only, never a photo of the card.
+ * Accepts it typed with or without dashes or spaces ("gha 123456789 0") and
+ * stores it the way it's printed: GHA-123456789-0.
+ */
+export const GhanaCardNumber = z.preprocess(
+  (val) => {
+    if (typeof val !== "string") return val;
+    const compact = val.replace(/[\s-]+/g, "").toUpperCase();
+    const m = /^GHA(\d{9})(\d)$/.exec(compact);
+    return m ? `GHA-${m[1]}-${m[2]}` : val.trim();
+  },
+  z
+    .string({ error: "Enter your Ghana Card number" })
+    .regex(/^GHA-\d{9}-\d$/, "Enter your Ghana Card number as it's printed on the card, e.g. GHA-123456789-0"),
+);
+
 // Define the flat input schema
 const FlatApplicationInput = z.object({
   firstName: z.string().min(1),
@@ -98,6 +115,7 @@ const FlatApplicationInput = z.object({
   city: z.string().optional(),
   campus: z.string().optional(),
   nationalIdType: z.enum(NationalIdTypeEnum.enumValues).optional(),
+  nationalIdNumber: GhanaCardNumber,
   // referralOther: z.string().optional(),
   emergencyContactName: z.string().optional(),
   emergencyContactPhone: z.string().optional(),
@@ -138,6 +156,7 @@ export const PostMembershipApplicationBody = FlatApplicationInput.transform(
       city,
       campus,
       nationalIdType,
+      nationalIdNumber,
       emergencyContactName,
       emergencyContactPhone,
       skills,
@@ -163,7 +182,9 @@ export const PostMembershipApplicationBody = FlatApplicationInput.transform(
         region,
         city,
         campus,
-        nationalIdType,
+        // The Ghana Card is Ghana's ECOWAS ID card.
+        nationalIdType: nationalIdType ?? ("ECOWASIDCARD" as const),
+        nationalIdNumber,
         emergencyContactName,
         emergencyContactPhone,
         skills,

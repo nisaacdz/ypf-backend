@@ -9,6 +9,8 @@ import {
 } from "./schemas";
 import z from "zod";
 import * as applicationsService from "@/shared/services/applicationsService";
+import { NATIONAL_ID_NUMBER_CONTEXT } from "@/shared/services/applicationsService";
+import { getFieldEncryptor } from "@/modules/core/crypto";
 import * as fileUtils from "@/shared/utils/files";
 import { Paginated } from "@/shared/dtos";
 import {
@@ -66,7 +68,6 @@ export async function createMembershipApplication({
   files: {
     passportPhoto: Express.Multer.File;
     resume: Express.Multer.File | null;
-    nationalId: Express.Multer.File | null;
   };
 }): Promise<ApiResponse<string>> {
   // Runs before the uploads so an ineligible applicant doesn't leave orphan
@@ -80,7 +81,16 @@ export async function createMembershipApplication({
     data.preferredCommitteeId,
   );
 
-  const [passportPhoto, resume, nationalId] = await Promise.all([
+  const { applicantData, ...applicationData } = data;
+  const { nationalIdNumber, ...applicant } = applicantData;
+  // Sealed before anything is uploaded, so a missing encryption key fails the
+  // request cleanly instead of leaving stored files behind.
+  const nationalIdNumberEnc = await getFieldEncryptor().encrypt(
+    nationalIdNumber,
+    NATIONAL_ID_NUMBER_CONTEXT,
+  );
+
+  const [passportPhoto, resume] = await Promise.all([
     fileUtils
       .storeMediumFile(files.passportPhoto)
       .then(mediaService.uploadMedium),
@@ -89,21 +99,14 @@ export async function createMembershipApplication({
           .storeDocumentFile(files.resume)
           .then(documentsService.uploadDocument)
       : null,
-    files.nationalId
-      ? fileUtils
-          .storeDocumentFile(files.nationalId)
-          .then(documentsService.uploadDocument)
-      : null,
   ]);
-
-  const { applicantData, ...applicationData } = data;
 
   const application = await applicationsService.createMembershipApplication({
     ...applicationData,
     constituent: {
-      ...applicantData,
+      ...applicant,
+      nationalIdNumberEnc,
       profilePhotoId: passportPhoto.id,
-      nationalIdDocumentId: nationalId?.id,
     },
     cvDocumentId: resume?.id,
     willingToServe: applicationData.willingToServe,
