@@ -2,10 +2,12 @@ name: CI/CD Pipeline
 
 # Triggers for all your scenarios
 on:
+  # Not on push to prod: the deploy workflow runs the same tests on every
+  # prod push before it deploys, and two suites on the shared test database
+  # at once clash over the same rows.
   push:
     branches:
       - dev
-      - prod
   pull_request:
     branches:
       - dev
@@ -18,11 +20,11 @@ jobs:
   # -----------------------------------------------
   build-and-test:
     runs-on: ubuntu-latest
-    # The test suite shares one database. A push to prod starts this workflow
-    # and the prod deploy together; two suites at once clash over the same
-    # rows, so they take turns.
+    # CI runs take turns on the shared test database. Only CI runs share this
+    # group: GitHub keeps one waiting run per group and cancels the older one,
+    # so a deploy must never be in it.
     concurrency:
-      group: backend-test-database
+      group: ci-tests
       cancel-in-progress: false
     environment: "CI/CD Environment"
     env:
