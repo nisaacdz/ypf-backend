@@ -61,8 +61,6 @@ describe("Membership card renewal", () => {
   });
 
   afterAll(async () => {
-    const memberIds = (await dbClient.db.select({ id: schema.Members.id }).from(schema.Members).where(inArray(schema.Members.constituentId, ids))).map((m) => m.id);
-    if (memberIds.length) await dbClient.db.delete(schema.AuditEvents).where(and(eq(schema.AuditEvents.action, "membership.renewed"), inArray(schema.AuditEvents.resourceId, memberIds)));
     await dbClient.db.delete(schema.Constituents).where(inArray(schema.Constituents.id, ids));
   });
 
