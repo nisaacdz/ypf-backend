@@ -13,8 +13,9 @@
  *  - role changes waiting for review (people who manage roles)
  *  - new contact form messages (admins)
  *  - new membership and volunteer applications (HR)
- *  - changes to the dues amount waiting for approval (the super admin), and
- *    the decision for whoever asked
+ *  - changes to the dues amount waiting for approval (the super admin),
+ *  - membership card renewals members asked for (admins and the membership
+ *    team), and the decision for whoever asked
  *
  * Each notification has a stable key; app.notification_reads remembers which
  * ones you've read. Announcements also keep their own read flag, which stays
@@ -24,6 +25,7 @@ import { and, desc, eq, gt, gte, inArray, isNull, lte, ne, or } from "drizzle-or
 import dbClient from "@/configs/db";
 import schema from "@/db/schema";
 import { getRole } from "@/modules/core/public";
+import { RENEWAL_WINDOW_DAYS, cardValidUntil, pendingRenewalRequests } from "@/shared/services/membershipRenewalService";
 import { AuditEvents, RoleRequests } from "@/modules/core/db/schema";
 import type { RoleVisibility } from "@/modules/core/policy/visibility";
 
@@ -237,19 +239,50 @@ async function personal(me: string, now: Date): Promise<{ notes: Notification[];
         tone: c.toStatus === "ACTIVE" ? "good" : "warn",
       });
     }
-    // Same rule as the card: valid for a year from the start of the membership.
-    const validUntil = new Date(membership.startedAt);
-    validUntil.setFullYear(validUntil.getFullYear() + 1);
+    // Same date the card prints; it moves forward each time it's renewed.
+    const validUntil = cardValidUntil(membership);
     const active = membership.status === "ACTIVE" && (!membership.endedAt || membership.endedAt > now);
-    if (active && validUntil > now && validUntil.getTime() - now.getTime() <= 30 * DAY) {
+    if (active && validUntil > now && validUntil.getTime() - now.getTime() <= RENEWAL_WINDOW_DAYS * DAY) {
       notes.push({
         id: `card:${membership.id}:${validUntil.toISOString().slice(0, 10)}`,
-        at: new Date(validUntil.getTime() - 30 * DAY).toISOString(),
+        at: new Date(validUntil.getTime() - RENEWAL_WINDOW_DAYS * DAY).toISOString(),
         kind: "membership",
         title: `Your membership card runs out on ${day(validUntil)}`,
-        body: "After that, a scan of your card shows it as expired.",
+        body: membership.renewalRequestedAt
+          ? "You've asked to renew it. We'll let you know when it's done."
+          : "Ask to renew it from your membership card page. After that date, a scan of your card shows it as expired.",
         href: "/dashboard/me/membership-card",
         tone: "warn",
+      });
+    }
+    if (active && validUntil <= now) {
+      notes.push({
+        id: `card-expired:${membership.id}:${validUntil.toISOString().slice(0, 10)}`,
+        at: validUntil.toISOString(),
+        kind: "membership",
+        title: "Your membership card has run out",
+        body: membership.renewalRequestedAt
+          ? "You've asked to renew it. We'll let you know when it's done."
+          : "Ask to renew it from your membership card page.",
+        href: "/dashboard/me/membership-card",
+        tone: "bad",
+      });
+    }
+    const renewals = await dbClient.db
+      .select()
+      .from(schema.MemberRenewals)
+      .where(and(eq(schema.MemberRenewals.memberId, membership.id), gt(schema.MemberRenewals.renewedAt, since)))
+      .orderBy(desc(schema.MemberRenewals.renewedAt))
+      .limit(5);
+    for (const r of renewals) {
+      notes.push({
+        id: `renewed:${r.id}`,
+        at: r.renewedAt.toISOString(),
+        kind: "membership",
+        title: `Your membership card is renewed until ${day(r.toValidUntil)}`,
+        body: null,
+        href: "/dashboard/me/membership-card",
+        tone: "good",
       });
     }
   }
@@ -313,6 +346,21 @@ async function stewardship(scope: NotificationScope, now: Date): Promise<Notific
           .where(and(eq(schema.DuesPolicyRequests.status, "PENDING"), ne(schema.DuesPolicyRequests.requestedBy, me)))
       : Promise.resolve([]),
   ]);
+
+  if (scope.duesApprover || scope.applications || scope.contactInbox) {
+    for (const r of await pendingRenewalRequests()) {
+      if (!r.requestedAt || r.constituentId === me) continue;
+      notes.push({
+        id: `review:renewal:${r.memberId}:${r.requestedAt.toISOString().slice(0, 10)}`,
+        at: r.requestedAt.toISOString(),
+        kind: "review",
+        title: `To renew: ${`${r.preferredName || r.firstName} ${r.lastName}`.trim()}'s membership card`,
+        body: "They asked for a renewal",
+        href: "/dashboard/admin/users?card=requested",
+        tone: "info",
+      });
+    }
+  }
 
   const names = await namesOf([...requests.flatMap((r) => [r.constituentId, r.requestedBy]), ...policyRequests.map((r) => r.requestedBy)]);
   for (const r of policyRequests) {

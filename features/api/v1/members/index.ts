@@ -22,7 +22,11 @@ import {
   UnenrollRoleSchema,
   GetRolesQuerySchema,
   GetLeadershipQuerySchema,
+  RenewMembershipsSchema,
 } from "./schemas";
+import * as renewalService from "@/shared/services/membershipRenewalService";
+import { UMS_ACCESS } from "@/shared/services/umsAccessService";
+import { actorFromRequest, requestContextFrom } from "@/modules/core/public";
 import { Visitors, ADMIN, MEMBER, anyOf } from "@/configs/authorizer";
 import z from "zod";
 import logger from "@/configs/logger";
@@ -51,8 +55,11 @@ membersRouter.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const full = await seesPersonalDetails(req);
-      // Ordinary members see active members only (see ./visibility).
-      if (!full) (req.Query as { status?: string }).status = "ACTIVE";
+      // Ordinary members see active members only and can't filter by card state (see ./visibility).
+      if (!full) {
+        (req.Query as { status?: string; card?: string }).status = "ACTIVE";
+        delete (req.Query as { card?: string }).card;
+      }
       // The full answer is cached once per query and trimmed per caller.
       const key = cacheKeyOf(req);
       let response = (await cached(key)) as Awaited<ReturnType<typeof membersHandler.getMembers>> | null;
@@ -141,9 +148,66 @@ membersRouter.post(
     try {
       const response = await membersHandler.enrollMember(req.Body);
       // Clear member list cache
-      await redisClient.delCache("/api/v1/members");
-      await redisClient.delCache("/api/v1/members/leadership");
+      await redisClient.delCachePrefix("/api/v1/members");
       res.status(200).json(response);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// Membership card renewal: super admins and the membership team (HR) renew
+// one or many members for a year; a member can ask for it from 30 days before
+// their card runs out.
+membersRouter.post(
+  "/renew",
+  authenticate,
+  authorize(UMS_ACCESS["ums.members.renew"]),
+  validateBody(RenewMembershipsSchema),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const result = await renewalService.renewMemberships({
+        constituentIds: req.Body.constituentIds,
+        renewedBy: req.User!.constituentId,
+        actor: actorFromRequest(req),
+        request: requestContextFrom(req),
+      });
+      await redisClient.delCachePrefix("/api/v1/members");
+      const n = result.renewed.length;
+      res.status(200).json({
+        success: true,
+        message: n === 1 ? "1 membership renewed" : `${n} memberships renewed`,
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+membersRouter.post(
+  "/me/renewal-request",
+  authenticate,
+  authorize(Visitors.hasProfile("MEMBER", "ADMIN")),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const data = await renewalService.requestRenewal(req.User!.constituentId);
+      await redisClient.delCachePrefix("/api/v1/members");
+      res.status(200).json({ success: true, message: "Renewal requested", data });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+membersRouter.get(
+  "/:constituentId/renewals",
+  authenticate,
+  authorize(UMS_ACCESS["ums.members.renew"]),
+  validateParams(z.object({ constituentId: z.uuid("Member not found") }), 404),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.status(200).json({ success: true, data: await renewalService.getRenewalHistory(req.Params.constituentId) });
     } catch (error) {
       next(error);
     }
@@ -165,8 +229,7 @@ membersRouter.patch(
         reason: req.Body.reason,
         changedBy: req.User!.constituentId,
       });
-      await redisClient.delCache("/api/v1/members");
-      await redisClient.delCache(`/api/v1/members/${req.Params.constituentId}`);
+      await redisClient.delCachePrefix("/api/v1/members");
       res.status(200).json(response);
     } catch (error) {
       next(error);
@@ -196,8 +259,7 @@ membersRouter.patch(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const response = await membersHandler.unenrollMember(req.Body);
-      await redisClient.delCache("/api/v1/members");
-      await redisClient.delCache("/api/v1/members/leadership");
+      await redisClient.delCachePrefix("/api/v1/members");
       res.status(200).json(response);
     } catch (error) {
       next(error);

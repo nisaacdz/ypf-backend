@@ -1,3 +1,4 @@
+import { addTerm, validUntilSql } from "@/shared/services/membershipRenewalService";
 import {
   sql,
   and,
@@ -31,7 +32,7 @@ import logger from "@/configs/logger";
 export async function getMembers(
   query: z.infer<typeof GetMembersQuerySchema>,
 ): Promise<Paginated<YPFMember>> {
-  const { page, pageSize, search, chapterId, committeeId, country, hasTitle, status } =
+  const { page, pageSize, search, chapterId, committeeId, country, hasTitle, status, card } =
     query;
   const now = sql<Date>`now()`;
 
@@ -210,6 +211,13 @@ export async function getMembers(
   if (status) {
     whereClauses.push(eq(schema.Members.status, status));
   }
+  if (card === "expired") {
+    whereClauses.push(sql`${validUntilSql} <= now()`);
+  } else if (card === "expiring") {
+    whereClauses.push(sql`${validUntilSql} > now() and ${validUntilSql} <= now() + interval '30 days'`);
+  } else if (card === "requested") {
+    whereClauses.push(sql`${schema.Members.renewalRequestedAt} is not null`);
+  }
 
   if (chapterId) {
     whereClauses.push(
@@ -301,6 +309,8 @@ export async function getMembers(
       campus: schema.Constituents.campus,
       startedAt: schema.Members.startedAt,
       status: schema.Members.status,
+      validUntil: validUntilSql,
+      renewalRequestedAt: schema.Members.renewalRequestedAt,
       title: topTitleSubquery.titleName,
       chapterId: primaryChapterSubquery.chapterId,
       chapterName: primaryChapterSubquery.chapterName,
@@ -392,6 +402,8 @@ export async function getMembers(
       campus: m.campus ?? undefined,
       startedAt: m.startedAt ?? undefined,
       status: m.status,
+      validUntil: m.validUntil ? new Date(m.validUntil) : undefined,
+      renewalRequestedAt: m.renewalRequestedAt ?? undefined,
       dues: currentDues
         ? {
             paid: amountPaid >= duesAmount && duesAmount > 0,
@@ -560,6 +572,8 @@ export async function getMemberByConstituentId(
       profilePhotoHeight: schema.Media.height,
       startedAt: schema.Members.startedAt,
       endedAt: schema.Members.endedAt,
+      validUntil: validUntilSql,
+      renewalRequestedAt: schema.Members.renewalRequestedAt,
     })
     .from(schema.Constituents)
     .leftJoin(
@@ -654,6 +668,8 @@ export async function getMemberByConstituentId(
     })),
     startedAt: basicInfo.startedAt ?? undefined,
     endedAt: basicInfo.endedAt ?? undefined,
+    validUntil: basicInfo.validUntil ? new Date(basicInfo.validUntil) : undefined,
+    renewalRequestedAt: basicInfo.renewalRequestedAt ?? undefined,
     notOnboarded: !isOnboarded || undefined,
   };
 
@@ -672,6 +688,7 @@ export async function enrollGlobal(
     .values({
       constituentId,
       startedAt: startedAt ?? new Date(),
+      validUntil: addTerm(startedAt ?? new Date()),
     })
     .returning({ id: schema.Members.id });
 

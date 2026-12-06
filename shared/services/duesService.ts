@@ -1,3 +1,4 @@
+import { addTerm } from "@/shared/services/membershipRenewalService";
 import { eq, and, or, gt, isNull, desc, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import schema from "@/db/schema";
@@ -293,9 +294,10 @@ export async function getOrCreateActiveMember(constituentId: string) {
   const existing = await getActiveMember(constituentId);
   if (existing) return existing;
 
+  const now = new Date();
   const [created] = await dbClient.db
     .insert(schema.Members)
-    .values({ constituentId, startedAt: new Date() })
+    .values({ constituentId, startedAt: now, validUntil: addTerm(now) })
     .returning();
 
   logger.info(

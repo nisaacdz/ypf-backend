@@ -20,6 +20,10 @@ export type YPFMember = {
   startedAt?: Date; // membership start date
   // Current membership status. Set by the members list; leadership lists omit it.
   status?: "ACTIVE" | "INACTIVE" | "ALUMNI" | "SUSPENDED";
+  /** When their membership card runs out (members list only). */
+  validUntil?: Date;
+  /** When they asked for their card to be renewed, if they're waiting. */
+  renewalRequestedAt?: Date;
 
   // Current-period dues snapshot. Computed against the latest global Dues
   // row (chapterId IS NULL). Both fields are absent when no dues period is
@@ -94,6 +98,10 @@ export type YPFMemberDetail = {
   // Membership info
   startedAt?: Date; // global membership start
   endedAt?: Date; // if membership ended
+  /** When their membership card runs out; moves forward with each renewal. */
+  validUntil?: Date;
+  /** When they asked for their card to be renewed, if they're waiting. */
+  renewalRequestedAt?: Date;
 
   // Onboarding status (true if no User record exists for this constituent)
   notOnboarded?: boolean;

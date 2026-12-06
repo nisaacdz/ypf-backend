@@ -87,7 +87,17 @@ describe("UMS access", () => {
     const p = await getUmsPermissions(user(["ADMIN"], ["ADMIN.REGULAR_ADMIN"]));
     expect(p).toContain("ums.oversight.view");
     expect(p).toContain("ums.members.view");
+    expect(p).toContain("ums.members.renew");
     expect(p).not.toContain("ums.members.manage");
     expect(p).not.toContain("ums.backups.manage");
+  });
+
+  it("lets super admins and the membership team (HR) renew cards, and nobody else", async () => {
+    for (const roles of [["ADMIN.SUPER_ADMIN"], ["MEMBER.committeechair.hr"], ["MEMBER.committeemember.hr"]]) {
+      expect(await getUmsPermissions(user(["MEMBER"], roles))).toContain("ums.members.renew");
+    }
+    for (const roles of [[], ["MEMBER.committeechair.finance"], ["MEMBER.committeemember.technical"], ["MEMBER.president"], ["MEMBER.chapterlead.c1"]]) {
+      expect(await getUmsPermissions(user(["MEMBER"], roles))).not.toContain("ums.members.renew");
+    }
   });
 });

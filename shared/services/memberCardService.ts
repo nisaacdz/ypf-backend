@@ -12,6 +12,7 @@
  * and shows only what a door check needs: name, photo, membership ID, status
  * and dates.
  */
+import { cardValidUntil } from "@/shared/services/membershipRenewalService";
 import { createHmac, timingSafeEqual } from "crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
@@ -52,12 +53,6 @@ export type CardCheck =
       checkedAt: string;
     };
 
-/** Same rule the card prints: valid for a year from the start of the current membership. */
-function validUntilOf(startedAt: Date): Date {
-  const d = new Date(startedAt);
-  d.setFullYear(d.getFullYear() + 1);
-  return d;
-}
 
 export async function checkCard(token: string, now = new Date()): Promise<CardCheck> {
   const publicId = readCardToken(token);
@@ -86,7 +81,8 @@ export async function checkCard(token: string, now = new Date()): Promise<CardCh
     .limit(1);
 
   const photoUrl = user?.avatarUrl || (person.photoExternalId ? generateSignedMediaUrl(person.photoExternalId, { expireSeconds: 10 * 60, resolution: 300 }) : null);
-  const validUntil = membership ? validUntilOf(membership.startedAt) : null;
+  // The date the card prints: a year from joining, moved forward by each renewal.
+  const validUntil = membership ? cardValidUntil(membership) : null;
   const member = {
     name: `${person.preferredName || person.firstName} ${person.lastName}`.trim(),
     membershipId: person.publicId.toUpperCase(),
@@ -100,7 +96,7 @@ export async function checkCard(token: string, now = new Date()): Promise<CardCh
   if (!membership) return { ...base, result: "not_member", message: "This person isn't a YPF Africa member." };
   if (membership.endedAt && membership.endedAt <= now) return { ...base, result: "inactive", message: "This membership has ended." };
   if (membership.status !== "ACTIVE") return { ...base, result: "inactive", message: `This membership is ${membership.status.toLowerCase()}.` };
-  if (validUntil && validUntil < now) return { ...base, result: "expired", message: "This membership has expired." };
+  if (validUntil && validUntil <= now) return { ...base, result: "expired", message: "This membership has expired." };
   return { ...base, result: "valid", message: "Active YPF Africa member." };
 }
 
