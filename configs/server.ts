@@ -11,7 +11,7 @@ import { errorHandler } from "@/shared/middlewares/errorHandler";
 import variables from "@/configs/env";
 // import { filter } from "@/shared/middlewares";
 import apiRouter from "@/features/api/v1";
-import { swaggerSpec } from "@/configs/docs";
+import { swaggerSpec, swaggerUiOptions } from "@/configs/docs";
 import { rateLimit } from "@/shared/middlewares/rateLimit";
 import { Server as SocketIOServer } from "socket.io";
 import ws from "./ws";
@@ -147,7 +147,7 @@ app.get("/healthz", async (req, res) => {
   });
 });
 
-app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec, swaggerUiOptions));
 app.use("/api/v1", apiRouter);
 
 const server = http.createServer(app);
