@@ -12,11 +12,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # The test suite shares one database. A push to prod starts this workflow
-    # and ci.yml together; two suites at once clash over the same
-    # rows, so they take turns.
+    # Deploys queue behind each other only. A waiting deploy is replaced just
+    # by a newer prod deploy, never by a CI run. (Sharing a group with CI
+    # once cancelled a deploy: GitHub keeps one waiting run per group.)
     concurrency:
-      group: backend-test-database
+      group: prod-deploy
       cancel-in-progress: false
     permissions:
       contents: read # required for actions/checkout
