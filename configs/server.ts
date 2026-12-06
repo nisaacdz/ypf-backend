@@ -114,7 +114,13 @@ app.get("/", (req, res) => {
 
 // Cheap liveness probe — every container orchestrator's default check.
 // Just confirms the process is up and the Express loop is responsive.
+// A person opening it in a browser gets the live status page instead; a
+// monitor or script (Accept: */*, application/json or none) still gets JSON.
 app.get("/health", (req, res) => {
+  if (req.accepts(["json", "html"]) === "html") {
+    res.setHeader("Cache-Control", "no-store");
+    return res.sendFile(path.join(process.cwd(), "public", "health.html"));
+  }
   res.status(200).json({
     success: true,
     data: {
