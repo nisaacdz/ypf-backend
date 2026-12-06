@@ -1,5 +1,5 @@
+import { getFieldEncryptor } from "@/modules/core/crypto";
 import {
-  aliasedTable,
   eq,
   desc,
   count,
@@ -82,10 +82,14 @@ type MembershipApplicant = {
   skills?: string[];
   previousVolunteerExperience?: string;
   nationalIdType?: NationalIdType;
-  nationalIdDocumentId?: string;
+  /** Encrypted Ghana Card number (see NATIONAL_ID_NUMBER_CONTEXT). */
+  nationalIdNumberEnc?: string;
   profilePhotoId: string;
   missionPillars?: string[];
 };
+
+/** Encryption context for constituents.national_id_number_enc. */
+export const NATIONAL_ID_NUMBER_CONTEXT = "core.constituents.national_id_number";
 
 type CreateMembershipApplication = {
   constituent: MembershipApplicant;
@@ -492,9 +496,6 @@ export async function getMembershipApplications(
 export async function getMembershipApplicationById(
   id: string,
 ): Promise<YPFMembershipApplicationDetail | null> {
-  // 1. Create an alias for the second join
-  const NationalIdDocs = aliasedTable(schema.Documents, "national_id_docs");
-
   const [application] = await dbClient.db
     .select({
       id: schema.MembershipApplications.id,
@@ -524,7 +525,6 @@ export async function getMembershipApplicationById(
         skills: schema.Constituents.skills,
         previousVolunteerExperience:
           schema.Constituents.previousVolunteerExperience,
-        nationalIdDocumentId: schema.Constituents.nationalIdDocumentId,
         // Additional fields the admin needs at approval time. All of
         // these are collected by the public membership form, stored on
         // the constituent row, but were never surfaced to the admin
@@ -533,6 +533,7 @@ export async function getMembershipApplicationById(
         dateOfBirth: schema.Constituents.dateOfBirth,
         gender: schema.Constituents.gender,
         nationalIdType: schema.Constituents.nationalIdType,
+        nationalIdNumberEnc: schema.Constituents.nationalIdNumberEnc,
         linkedinProfile: schema.Constituents.linkedinProfile,
         twitterHandle: schema.Constituents.twitterHandle,
         emergencyContactName: schema.Constituents.emergencyContactName,
@@ -557,11 +558,6 @@ export async function getMembershipApplicationById(
       cvDocument: {
         id: schema.Documents.id,
         externalId: schema.Documents.externalId,
-      },
-      // 3. This selects from the ALIASED join (National ID)
-      nationalIdDocument: {
-        id: NationalIdDocs.id,
-        externalId: NationalIdDocs.externalId,
       },
       user: {
         id: schema.Users.id,
@@ -595,12 +591,6 @@ export async function getMembershipApplicationById(
     .leftJoin(
       schema.Documents,
       eq(schema.MembershipApplications.cvDocumentId, schema.Documents.id),
-    )
-    // Join 2: For National ID (using the alias)
-    // Note: referencing Constituents.nationalIdDocumentId
-    .leftJoin(
-      NationalIdDocs,
-      eq(schema.Constituents.nationalIdDocumentId, NationalIdDocs.id),
     )
     .leftJoin(
       schema.Media,
@@ -665,6 +655,12 @@ export async function getMembershipApplicationById(
         : undefined,
       gender: application.constituent.gender ?? undefined,
       nationalIdType: application.constituent.nationalIdType ?? undefined,
+      nationalIdNumber: application.constituent.nationalIdNumberEnc
+        ? await getFieldEncryptor().decrypt(
+            application.constituent.nationalIdNumberEnc,
+            NATIONAL_ID_NUMBER_CONTEXT,
+          )
+        : undefined,
       linkedinProfile: application.constituent.linkedinProfile ?? undefined,
       twitterHandle: application.constituent.twitterHandle ?? undefined,
       emergencyContactName:
@@ -713,23 +709,6 @@ export async function getMembershipApplicationById(
             },
           ),
         }
-      : undefined,
-    nationalIdDocument: application.nationalIdDocument
-      ? {
-          id: application.nationalIdDocument.id,
-          url: await generateSignedDocumentPreviewUrl(
-            application.nationalIdDocument.externalId,
-            {
-              expireSeconds: 60 * 60,
-            },
-          ),
-          downloadUrl: await generateSignedDocumentDownloadUrl(
-            application.nationalIdDocument.externalId,
-            {
-              expireSeconds: 60 * 60,
-            },
-          ),
-      }
       : undefined,
     onboarding: {
       userId: application.user?.id ?? undefined,

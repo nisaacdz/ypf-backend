@@ -120,6 +120,11 @@ export const Constituents = core.table(
     city: text("city"),
     campus: text("campus"),
     nationalIdType: NationalIdTypeEnum("national_id_type"),
+    // The Ghana Card number, encrypted (context "core.constituents.national_id_number").
+    // We take the number only; we never ask for or keep a photo of the card.
+    nationalIdNumberEnc: text("national_id_number_enc"),
+    // Legacy: ID card images sent by an older version of the form. No longer
+    // accepted or shown; kept only until the stored files are cleared.
     nationalIdDocumentId: uuid("national_id_document_id").references(
       () => Documents.id,
     ),

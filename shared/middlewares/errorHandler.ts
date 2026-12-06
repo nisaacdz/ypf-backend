@@ -69,7 +69,9 @@ export const errorHandler = (
     const message =
       err.code === "LIMIT_FILE_SIZE"
         ? `That file is too large${err.field ? ` (${err.field})` : ""}. Please upload a smaller one.`
-        : err.code === "LIMIT_UNEXPECTED_FILE"
+        : err.code === "LIMIT_UNEXPECTED_FILE" && err.field === "nationalId"
+          ? "We don't take photos of ID cards. Enter your Ghana Card number in the form instead."
+          : err.code === "LIMIT_UNEXPECTED_FILE"
           ? `Unexpected file field: ${err.field ?? "unknown"}.`
           : `Upload failed: ${err.message}.`;
     return res.status(400).json({ success: false, data: undefined, message });

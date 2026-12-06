@@ -102,13 +102,12 @@ applicationsRouter.get(
 applicationsRouter.post(
   "/membership",
   documentsUpload.fields([
+    // No ID card image: we take the Ghana Card number in the form instead.
     { name: "passportPhoto", maxCount: 1 },
-    { name: "nationalId", maxCount: 1 },
     { name: "resume", maxCount: 1 },
   ]),
   validateFiles({
     passportPhoto: UploadRegistrationFileSchema,
-    nationalId: UploadRegistrationFileSchema.optional(),
     resume: UploadRegistrationFileSchema.optional(),
   }),
   validateBody(PostMembershipApplicationBody),

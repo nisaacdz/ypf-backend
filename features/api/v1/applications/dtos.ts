@@ -66,6 +66,8 @@ export type YPFMembershipApplicationDetail = {
     dateOfBirth?: string;
     gender?: "MALE" | "FEMALE" | "OTHER";
     nationalIdType?: string;
+    /** Ghana Card number, e.g. GHA-123456789-0. We never collect a photo of the card. */
+    nationalIdNumber?: string;
     // Social profiles, used for vetting.
     linkedinProfile?: string;
     twitterHandle?: string;
@@ -94,11 +96,6 @@ export type YPFMembershipApplicationDetail = {
     name: string;
   };
   cvDocument?: {
-    id: string;
-    url: string;
-    downloadUrl: string;
-  };
-  nationalIdDocument?: {
     id: string;
     url: string;
     downloadUrl: string;
