@@ -8,6 +8,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import swaggerUi from "swagger-ui-express";
 import { errorHandler } from "@/shared/middlewares/errorHandler";
+import { studioJsonBody } from "@/modules/studio/routes";
 import variables from "@/configs/env";
 // import { filter } from "@/shared/middlewares";
 import apiRouter from "@/features/api/v1";
@@ -77,6 +78,9 @@ app.use(
 //   filter(req, next);
 // });
 app.use(morgan("dev"));
+// Studio saves whole designs and video edit lists (capped at 1 MB by the service), so signed-in people get a larger
+// JSON limit there. Parsed here first; the general parser below skips a body that is already read.
+app.use("/api/v1/studio", studioJsonBody);
 app.use(
   express.json({
     // Webhook signatures are computed over the exact bytes sent, so keep them

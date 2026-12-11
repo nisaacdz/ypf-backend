@@ -45,6 +45,7 @@ const envSchema = z
     DASHBOARD_URL: z.string().optional(),
     WEBSITE_URL: z.string().optional(),
     PEOPLE_URL: z.string().optional(),
+    STUDIO_URL: z.string().optional(),
     ALLOWED_ORIGINS: z
       .string()
       .transform((val) => val.split(",").map((s) => s.trim())),
@@ -133,6 +134,7 @@ const envSchema = z
       dashboardUrl: env.DASHBOARD_URL,
       websiteUrl: env.WEBSITE_URL,
       peopleUrl: env.PEOPLE_URL,
+      studioUrl: env.STUDIO_URL,
     },
     security: {
       jwtSecret: env.JWT_SECRET,

@@ -23,6 +23,7 @@ import { Constituents } from "@/db/schema/core";
 import { ApprovalReminders, BudgetVirements, IncomeReceipts, NotificationReads } from "../db/schema";
 import { normalise } from "../domain/money";
 import { oversightNotices } from "./oversight";
+import { studioSpendNotices } from "./studioSpend";
 
 const DAY = 86_400_000;
 const LABEL: Record<string, string> = {
@@ -54,7 +55,7 @@ const amountOf = (facts: unknown) => {
   return a?.value ? `${a.currency ?? "GHS"} ${normalise(a.value)}` : null;
 };
 
-async function compute(entityId: string, actor: Actor, opts: { approvesBudgetMoves: boolean }): Promise<Note[]> {
+async function compute(entityId: string, actor: Actor, opts: { approvesBudgetMoves: boolean; booksJournals?: boolean }): Promise<Note[]> {
   const uid = me(actor);
   const since = new Date(Date.now() - 30 * DAY);
   const notes: Note[] = [];
@@ -129,10 +130,12 @@ async function compute(entityId: string, actor: Actor, opts: { approvesBudgetMov
   }
   // Board questions waiting for an answer from you, and answers to yours.
   notes.push(...(await oversightNotices(entityId, actor, { isDirector: opts.approvesBudgetMoves })));
+  // Studio's monthly AI use, for the people who book journals (informational: nothing is posted for them).
+  if (opts.booksJournals) notes.push(...(await studioSpendNotices()));
   return notes.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200);
 }
 
-export async function listNotifications(entityId: string, actor: Actor, opts: { approvesBudgetMoves: boolean }) {
+export async function listNotifications(entityId: string, actor: Actor, opts: { approvesBudgetMoves: boolean; booksJournals?: boolean }) {
   const uid = me(actor);
   const notes = await compute(entityId, actor, opts);
   const read = notes.length
@@ -142,7 +145,7 @@ export async function listNotifications(entityId: string, actor: Actor, opts: { 
 }
 
 /** Marks some (or all current) notifications read. */
-export async function markNotificationsRead(entityId: string, actor: Actor, ids: string[] | undefined, opts: { approvesBudgetMoves: boolean }) {
+export async function markNotificationsRead(entityId: string, actor: Actor, ids: string[] | undefined, opts: { approvesBudgetMoves: boolean; booksJournals?: boolean }) {
   const uid = me(actor);
   const keys = ids?.length ? ids : (await compute(entityId, actor, opts)).map((n) => n.id);
   if (!keys.length) return;

@@ -62,6 +62,25 @@ export const errorHandler = (
     });
   }
 
+  // A body the JSON parser refused (too large, or not JSON) is the client's to fix too: it was a 500 with the
+  // whole stack in the error log, which anyone could trigger, signed in or not.
+  if (
+    typeof err.type === "string" &&
+    err.type.startsWith("entity.") &&
+    typeof err.status === "number" &&
+    err.status >= 400 &&
+    err.status < 500
+  ) {
+    return res.status(err.status).json({
+      success: false,
+      data: undefined,
+      message:
+        err.status === 413
+          ? "That request is too large."
+          : "The request couldn't be read.",
+    });
+  }
+
   // Upload problems are the client's to fix. Left unclassified they fell
   // through to the generic 500 below, so a too-large headshot told the
   // applicant "An unexpected error occurred" and nothing else.

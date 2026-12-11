@@ -4,9 +4,11 @@
  */
 import { registerFinancePolicies } from "./policies";
 import { registerFinanceAi } from "./ai";
+import { registerStudioSpendSubscriber } from "./services/studioSpend";
 
 registerFinancePolicies();
 registerFinanceAi();
+registerStudioSpendSubscriber();
 
 export {
   FinancePermissions,

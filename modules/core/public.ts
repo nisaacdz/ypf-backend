@@ -52,6 +52,11 @@ export type { Decision, Grant, PolicyContext, Scope, Subject } from "./policy/en
 export { notCreator, notPriorActor, withinApprovalLimit } from "./policy/rules";
 export { requirePermission, can, checkPermission, getRequestSubject } from "./policy/middleware";
 export { loadSubject, assignRole, revokeRole, revokeAllRoles, activeRoleHolders } from "./policy/assignments";
+// Granting inside a caller's transaction (the caller has authorised it, e.g. Studio's comms lead for a volunteer),
+// and the role-change request engine (an app lead asks, the UMS super admin decides).
+export { grantRoleInTx, revokeRoleInTx } from "./policy/assignments";
+export { createRoleRequest, decideRoleRequest, cancelRoleRequest, listRoleRequests } from "./policy/roleRequests";
+export type { RoleRequestRow } from "./policy/roleRequests";
 export { CorePermissions, CoreRoles } from "./policy/corePolicies";
 
 // Sessions, MFA, assurance (used by the shared auth middleware and modules)
@@ -88,7 +93,7 @@ export { getActivePolicy } from "./workflow/policies";
 export { createDelegation } from "./workflow/delegations";
 
 // AI gateway (the only way to call a language model)
-export { defineAiFeature, definePrompt } from "./ai/registry";
+export { defineAiFeature, definePrompt, getAiFeature } from "./ai/registry";
 export type { AiFeatureDef, PromptDef, AiDataClass } from "./ai/registry";
 export { generate, runWithTools, isAiFeatureEnabled, setAiProvider } from "./ai/gateway";
 export type { AiResult, AiStatus, AiTool, GenerateInput, RunWithToolsInput } from "./ai/gateway";
@@ -98,7 +103,7 @@ export { FakeProvider } from "./ai/providers/fake";
 export type { AiProvider, AttachmentMediaType } from "./ai/types";
 
 // Shared kernel tables other modules may reference (FKs, joins)
-export { LegalEntities } from "./db/schema";
+export { LegalEntities, RoleAssignments, RoleRequests } from "./db/schema";
 
 // Wiring (used by app bootstrap only). The HTTP router lives in
 // "@/modules/core/routes" so this file never imports the auth middleware.

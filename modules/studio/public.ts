@@ -8,3 +8,7 @@ import { registerStudioPolicies } from "./policies";
 registerStudioPolicies();
 
 export { StudioPermissions, StudioRoles, registerStudioPolicies } from "./policies";
+export { registerStudioAiJobs } from "./services/ai/jobs";
+export { registerStudioPublishingJobs } from "./services/publishing/jobs";
+export { registerStudioVideoJobs } from "./services/video/jobs";
+export { registerStudioEmailJobs } from "./services/email/jobs";

@@ -456,6 +456,62 @@
       "when": 1796551907135,
       "tag": "0064_membership_renewal",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1796551967135,
+      "tag": "0065_studio_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796552027135,
+      "tag": "0066_studio_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796552087135,
+      "tag": "0067_studio_work",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1796552147135,
+      "tag": "0068_studio_creative",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1796552207135,
+      "tag": "0069_studio_publishing",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1796552267135,
+      "tag": "0070_studio_ai_budget",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1796552327135,
+      "tag": "0071_studio_video_pipeline",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796552387135,
+      "tag": "0072_studio_insights_email",
+      "breakpoints": true
     }
   ]
 }
