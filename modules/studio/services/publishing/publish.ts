@@ -92,7 +92,8 @@ async function assertReady(tx: Tx, post: PostRow): Promise<{ stale: boolean }> {
   const channels = await tx.select().from(StudioPostChannels).where(eq(StudioPostChannels.postId, post.id));
   if (!channels.length) throw new ApiError("Choose at least one channel", 422);
   const accounts = await tx.select().from(StudioSocialAccounts).where(inArray(StudioSocialAccounts.platform, channels.map((c) => c.platform)));
-  const down = channels.filter((c) => accounts.find((a) => a.platform === c.platform)?.status !== "connected");
+  // YPF can have more than one account on a platform; one connected account is enough.
+  const down = channels.filter((c) => !accounts.some((a) => a.platform === c.platform && a.status === "connected"));
   if (down.length) throw new ApiError(`Reconnect ${down.map((c) => PLATFORM_LABEL[c.platform]).join(", ")} in Settings → Accounts first`, 409, "ACCOUNT_NOT_CONNECTED");
   if (post.partnerRequired) {
     const approvals = await tx.select().from(StudioPartnerApprovals).where(and(eq(StudioPartnerApprovals.postId, post.id), isNull(StudioPartnerApprovals.revokedAt)));
@@ -122,13 +123,13 @@ async function scheduleIn(by: By, id: string, when: Date): Promise<void> {
         stale = true;
         return;
       }
-      const accounts = await tx.select({ id: StudioSocialAccounts.id, platform: StudioSocialAccounts.platform }).from(StudioSocialAccounts);
+      const accounts = await tx.select({ id: StudioSocialAccounts.id, platform: StudioSocialAccounts.platform, status: StudioSocialAccounts.status }).from(StudioSocialAccounts);
       const channels = await tx.select().from(StudioPostChannels).where(eq(StudioPostChannels.postId, id));
       for (const ch of channels) {
         if (!["pending", "scheduled", "failed"].includes(ch.status)) continue;
         await tx
           .update(StudioPostChannels)
-          .set({ status: "scheduled", scheduledAt: when, accountId: accounts.find((a) => a.platform === ch.platform)?.id ?? null, attempts: 0, nextAttemptAt: null, error: null, updatedAt: new Date() })
+          .set({ status: "scheduled", scheduledAt: when, accountId: (accounts.find((a) => a.platform === ch.platform && a.status === "connected") ?? accounts.find((a) => a.platform === ch.platform))?.id ?? null, attempts: 0, nextAttemptAt: null, error: null, updatedAt: new Date() })
           .where(eq(StudioPostChannels.id, ch.id));
       }
       await tx.update(StudioPosts).set({ status: "scheduled", scheduledAt: when, updatedAt: new Date() }).where(eq(StudioPosts.id, id));

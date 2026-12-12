@@ -173,7 +173,9 @@ describe("YPF Studio insights and email", () => {
       await submit(designer, id).expect(200);
       const first = await runEmailDigest();
       expect(first.emails).toBeGreaterThanOrEqual(1);
-      const got = sentTo(reviewer);
+      // The database is shared with other test files, so look only at the email about this post.
+      const aboutThis = () => sentTo(reviewer).filter((m) => m[2].includes(`/review/${id}`));
+      const got = aboutThis();
       expect(got).toHaveLength(1);
       const [, subject, html, text] = got[0];
       expect(subject).toContain("Mail recap for review");
@@ -182,7 +184,7 @@ describe("YPF Studio insights and email", () => {
       expect(html).not.toMatch(/Sent for review/);
       expect(await dbClient.db.select().from(StudioEmailSent).where(and(eq(StudioEmailSent.constituentId, reviewer.id)))).toHaveLength(1);
       await runEmailDigest(new Date(Date.now() + 2 * MIN_GAP_MS));
-      expect(sentTo(reviewer)).toHaveLength(1);
+      expect(aboutThis()).toHaveLength(1);
     });
 
     it("honours the preference: Email off means no email, and kinds that weren't switched on stay in the app", async () => {
