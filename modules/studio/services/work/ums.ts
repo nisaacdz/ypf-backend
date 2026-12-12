@@ -84,6 +84,11 @@ export async function projectTitles(ids: string[]): Promise<Map<string, string>>
   return new Map(rows.map((r) => [r.id, r.title]));
 }
 
+/** The UMS chapters that are still active (not archived), by name: what the screens offer in a chapter picker. */
+export async function activeChapters(): Promise<{ id: string; name: string }[]> {
+  return dbClient.db.select({ id: Chapters.id, name: Chapters.name }).from(Chapters).where(isNull(Chapters.archivedAt)).orderBy(Chapters.name);
+}
+
 /** A chapter by id or by name ("Cape Coast" matches "YPF Cape Coast" when it is the only match). */
 export async function resolveChapter(ref: string): Promise<{ id: string; name: string }> {
   const q = ref.trim();

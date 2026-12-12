@@ -45,7 +45,7 @@ function aiLabelsOf(doc: VideoDocT): string[] {
 export const videoVersionHash = (v: { title: string; doc: unknown }): string => hashOf({ title: v.title, doc: v.doc });
 const clipAssets = (doc: VideoDocT) => [...new Set(doc.clips.map((c) => c.assetId))];
 
-async function visible(c: Caller, r: Row): Promise<boolean> {
+export async function videoVisibleTo(c: Caller, r: Row): Promise<boolean> {
   if (!c.scoped || r.ownerId === c.userId) return true;
   const ids = clipAssets(r.doc as unknown as VideoDocT);
   return ids.length > 0 && (await assetsInScope(c.userId, ids));
@@ -61,14 +61,14 @@ export async function listVideos(c: Caller): Promise<VideoDto[]> {
   c.need(P.LIBRARY_READ);
   const rows = await dbClient.db.select().from(StudioVideoProjects).orderBy(desc(StudioVideoProjects.updatedAt));
   const out: VideoDto[] = [];
-  for (const r of rows) if (await visible(c, r)) out.push(toDto(r));
+  for (const r of rows) if (await videoVisibleTo(c, r)) out.push(toDto(r));
   return out;
 }
 
 export async function getVideo(c: Caller, id: string): Promise<VideoDto> {
   c.need(P.LIBRARY_READ);
   const r = await load(id);
-  if (!(await visible(c, r))) throw new ApiError("Not found", 404);
+  if (!(await videoVisibleTo(c, r))) throw new ApiError("Not found", 404);
   return toDto(r);
 }
 
@@ -99,7 +99,7 @@ export async function saveVideo(c: Caller, id: string, input: unknown): Promise<
   const edited = await dbClient.db.transaction(async (tx) => {
     const [cur] = await tx.select().from(StudioVideoProjects).where(eq(StudioVideoProjects.id, id)).for("update");
     if (!cur) throw new ApiError("Not found", 404);
-    if (!(await visible(c, cur))) throw new ApiError("Not found", 404);
+    if (!(await videoVisibleTo(c, cur))) throw new ApiError("Not found", 404);
     const doc = parseDoc(VideoDoc, { ...(cur.doc as object), ...fields }, "The video");
     const title = newTitle ?? cur.title;
     const labels = [...new Set([...cur.aiUsed.filter((l) => l !== "studio.tts" && l !== "studio.cleanup"), ...aiLabelsOf(doc)])];
@@ -118,7 +118,7 @@ export async function saveVideo(c: Caller, id: string, input: unknown): Promise<
 export async function duplicateVideo(c: Caller, id: string): Promise<VideoDto> {
   c.need(P.EDIT);
   const src = await load(id);
-  if (!(await visible(c, src))) throw new ApiError("Not found", 404);
+  if (!(await videoVisibleTo(c, src))) throw new ApiError("Not found", 404);
   const title = `${src.title} (copy)`.slice(0, 120);
   return dbClient.db.transaction(async (tx) => {
     const [row] = await tx
@@ -169,7 +169,7 @@ export async function videoTemplateFrom(c: Caller, videoId: string, name: string
   if (c.scoped) throw new ApiError("The comms team adds templates", 403);
   if (name.trim().length < 3) throw new ApiError("Give the template a name", 422);
   const v = await load(videoId);
-  if (!(await visible(c, v))) throw new ApiError("Not found", 404);
+  if (!(await videoVisibleTo(c, v))) throw new ApiError("Not found", 404);
   const doc = v.doc as unknown as VideoDocT;
   const total = doc.clips.reduce((n, cl) => n + (cl.out - cl.in) / (cl.speed ?? 1), 0);
   // Overlays near the end stay relative to the end, so they land right on any length.

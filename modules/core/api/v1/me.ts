@@ -8,7 +8,11 @@
  * (e.g. "hr.manager"); `permissions` are what those roles grant, for showing
  * and hiding controls. The backend still checks every action itself.
  */
+import { eq } from "drizzle-orm";
 import { Router, type Request, type Response, type NextFunction } from "express";
+import dbClient from "@/configs/db";
+import { Constituents, Media } from "@/db/schema/core";
+import { generatePublicMediaUrl } from "@/shared/utils/files";
 import type { ApiResponse } from "@/shared/types";
 import { getUmsPermissions } from "@/shared/services/umsAccessService";
 import { getMfaStatus } from "../../identity/mfa";
@@ -34,6 +38,8 @@ export type MeResponse = {
   constituentId: string;
   fullName: string;
   email: string;
+  /** The person's profile photo, when they have one (the same picture the UMS shows). */
+  photoUrl: string | null;
   session: { aal: 1 | 2; mfaVerifiedAt: Date | null };
   mfa: { enrolled: boolean };
   apps: Record<SuiteAppId, AppAccess>;
@@ -49,6 +55,13 @@ meRouter.get("/me", (req: Request, res: Response, next: NextFunction) => {
       getMfaStatus(user.constituentId),
       getUmsPermissions(user),
     ]);
+
+    const [photo] = await dbClient.db
+      .select({ externalId: Media.externalId })
+      .from(Constituents)
+      .innerJoin(Media, eq(Media.id, Constituents.profilePhotoId))
+      .where(eq(Constituents.id, user.constituentId))
+      .limit(1);
 
     const now = new Date();
     const byModule = new Map<string, { roles: Set<string>; permissions: Set<string> }>();
@@ -93,6 +106,7 @@ meRouter.get("/me", (req: Request, res: Response, next: NextFunction) => {
       constituentId: user.constituentId,
       fullName: user.fullName,
       email: user.email,
+      photoUrl: photo ? generatePublicMediaUrl(photo.externalId, { resolution: 360 }) : null,
       session: { aal: auth.aal, mfaVerifiedAt: auth.mfaVerifiedAt },
       mfa: { enrolled: mfa.enrolled },
       apps,

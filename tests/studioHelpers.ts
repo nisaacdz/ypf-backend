@@ -119,3 +119,19 @@ export const refusedBy = async (write: PromiseLike<unknown>): Promise<string> =>
   }
   return "";
 };
+
+/** An animated GIF of `frames` frames (100 ms each, looping forever). */
+export const animatedGif = (frames = 3, w = 24, h = 16) =>
+  sharp(randomBytes(w * h * frames * 4), { raw: { width: w, height: h * frames, channels: 4, pageHeight: h } })
+    .gif({ delay: Array(frames).fill(100), loop: 0 })
+    .toBuffer();
+
+/** The same GIF with a comment block (where cameras and editors leave notes) put in front of the first frame. */
+export const withGifComment = (gif: Buffer, text: string): Buffer => {
+  const gct = gif[10] & 0x80 ? 3 * 2 ** ((gif[10] & 7) + 1) : 0;
+  const at = 13 + gct;
+  return Buffer.concat([gif.subarray(0, at), Buffer.from([0x21, 0xfe, text.length]), Buffer.from(text, "ascii"), Buffer.from([0]), gif.subarray(at)]);
+};
+
+/** Enough of a WOFF2 file for the type check. */
+export const woff2 = () => Buffer.concat([Buffer.from("wOF2"), Buffer.from([0, 1, 0, 0]), randomBytes(64)]);

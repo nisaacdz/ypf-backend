@@ -1,6 +1,6 @@
 /**
  * Brand fonts and the pictures and sounds that designs and videos embed.
- * Files live in studio.blobs; these rows say who may open them (any Studio user who can see the library).
+ * Files live in studio.blobs; these rows say who may open them (see mediaAccess.ts).
  */
 import { eq } from "drizzle-orm";
 import dbClient from "@/configs/db";
@@ -10,6 +10,7 @@ import { StudioCreativeMedia, StudioFonts } from "../../db/schema";
 import { StudioPermissions as P } from "../../policies";
 import { deleteBlob, readBlob, storeBlob } from "../blobs";
 import type { Caller } from "./access";
+import { canOpenFont, canOpenMedia } from "./mediaAccess";
 
 export interface BrandFontDto { id: string; name: string; createdBy: string | null; createdAt: string }
 
@@ -59,7 +60,8 @@ export async function deleteFont(c: Caller, id: string): Promise<void> {
 export async function openFont(c: Caller, id: string) {
   c.need(P.LIBRARY_READ);
   const [f] = await dbClient.db.select().from(StudioFonts).where(eq(StudioFonts.id, id));
-  const blob = f ? await readBlob(f.blobId) : null;
+  // The same 404 whether the font is missing or not theirs to open.
+  const blob = f && (await canOpenFont(c, f.name)) ? await readBlob(f.blobId) : null;
   if (!blob) throw new ApiError("Not found", 404);
   return blob;
 }
@@ -77,7 +79,7 @@ export async function addMedia(c: Caller, file: { buffer: Buffer }): Promise<{ i
 export async function openMedia(c: Caller, id: string) {
   c.need(P.LIBRARY_READ);
   const [m] = await dbClient.db.select().from(StudioCreativeMedia).where(eq(StudioCreativeMedia.id, id));
-  const blob = m ? await readBlob(m.blobId) : null;
+  const blob = m && (await canOpenMedia(c, m.id, m.uploadedBy)) ? await readBlob(m.blobId) : null;
   if (!blob) throw new ApiError("Not found", 404);
   return blob;
 }

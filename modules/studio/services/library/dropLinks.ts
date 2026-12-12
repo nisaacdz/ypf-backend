@@ -132,7 +132,7 @@ export async function dropUpload(token: string, file: Buffer, poster: Buffer | n
 
   const event = link.eventId ? await eventRef(link.eventId) : null;
   const dup = await existingBySha(media.sha256);
-  if (dup) return { batchId: batch?.id ?? (await openBatch(link.id, m)).id, received: 0 };
+  if (dup) return ackDuplicate(link.id, batch?.id ?? null, m, dup.id, request);
 
   try {
     return await dbClient.db.transaction(async (tx) => {
@@ -145,14 +145,27 @@ export async function dropUpload(token: string, file: Buffer, poster: Buffer | n
       return { batchId: batch.id, received: 1 };
     });
   } catch (e) {
-    if (isUniqueViolation(e, "uq_studio_assets_sha")) return { batchId: batch?.id ?? (await openBatch(link.id, m)).id, received: 0 };
+    if (isUniqueViolation(e, "uq_studio_assets_sha")) {
+      const again = await existingBySha(media.sha256);
+      if (again) return ackDuplicate(link.id, batch?.id ?? null, m, again.id, request);
+    }
     throw e;
   }
 }
 
+/**
+ * A file the library already holds. The photographer gets exactly the answer a new file gets (so the reply can't be
+ * used to test whether a particular picture is in the library), the team's file counts stay true (nothing new was
+ * stored), and the audit trail records which asset it matched. Nothing about the existing asset is returned or linked.
+ */
+async function ackDuplicate(linkId: string, batchId: string | null, m: DropMeta, assetId: string, request?: RequestContext): Promise<{ batchId: string; received: number }> {
+  return dbClient.db.transaction(async (tx) => {
+    const id = batchId ?? (await tx.insert(StudioDropUploads).values(await batchValues(linkId, m)).returning())[0].id;
+    await auditLib(tx, publicCtx("studio.drop_link", request), "drop.duplicate_skipped", { type: "studio_asset", id: assetId }, { linkId, batchId: id });
+    return { batchId: id, received: 1 };
+  });
+}
+
 async function batchValues(linkId: string, m: DropMeta) {
   return { linkId, uploaderName: m.name.trim().slice(0, 80), contactEncrypted: m.phone.trim() ? await getFieldEncryptor().encrypt(m.phone.trim().slice(0, 30), CONTACT_CONTEXT) : null, consentClaim: m.consent, minors: m.minors, note: m.note.trim().slice(0, 500) };
-}
-async function openBatch(linkId: string, m: DropMeta) {
-  return (await dbClient.db.insert(StudioDropUploads).values(await batchValues(linkId, m)).returning())[0];
 }

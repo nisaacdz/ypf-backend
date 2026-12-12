@@ -3,6 +3,7 @@ import express, { Express } from "express";
 import http from "http";
 import path from "path";
 import morgan from "morgan";
+import { redactLogUrl } from "@/shared/utils/redactLogUrl";
 import helmet from "helmet";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -77,6 +78,8 @@ app.use(
 // app.use((req, res, next) => {
 //   filter(req, next);
 // });
+// The "dev" format with one change: link tokens in the path of the public Studio pages are never written to the log.
+morgan.token("url", (req) => redactLogUrl((req as { originalUrl?: string }).originalUrl ?? req.url));
 app.use(morgan("dev"));
 // Studio saves whole designs and video edit lists (capped at 1 MB by the service), so signed-in people get a larger
 // JSON limit there. Parsed here first; the general parser below skips a body that is already read.

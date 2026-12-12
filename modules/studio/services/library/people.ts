@@ -212,6 +212,8 @@ export async function consentEvidenceFile(v: Viewer, consentId: string) {
   await visiblePersonFor(v, row.c.personId);
   const blob = await readBlob(row.c.evidenceBlobId);
   if (!blob) throw new ApiError("Not found", 404);
+  // Opening evidence is itself recorded: who, which consent, whether a child's. Never the file or the names.
+  await auditLib(dbClient.db, v, "consent.evidence_viewed", { type: "studio_consent", id: consentId }, { minor: row.minor });
   return blob;
 }
 

@@ -4,6 +4,7 @@
  *   GET    /studio/me                       my Studio roles and chapters
  *   GET    /studio/makers                   people a request can be assigned to
  *   GET    /studio/team                     everyone with a Studio role (comms lead, auditor and others read it)
+ *   GET    /studio/chapters                 active UMS chapters [{ id, name }] for chapter pickers (any staff)
  *   GET    /studio/volunteers               volunteer grants (studio.volunteers.manage or studio.audit.read)
  *   POST   /studio/volunteers/invite        { email, chapters[], projects[], expiresAt } the end date is required, at most a year ahead
  *   DELETE /studio/volunteers/:id           remove their access now
@@ -22,7 +23,8 @@ import * as roles from "../../../services/work/roleChanges";
 import * as teamSvc from "../../../services/work/team";
 import * as vol from "../../../services/work/volunteers";
 import { ok, wrap } from "../../util";
-import { callerFor, day, IdParams, requireAal2, viewerOf } from "./common";
+import { activeChapters } from "../../../services/work/ums";
+import { callerFor, day, IdParams, requireAal2, requireStaff, viewerOf } from "./common";
 
 const router = Router();
 router.use(requireAal2);
@@ -30,6 +32,9 @@ router.use(requireAal2);
 router.get("/me", wrap(async (req, res) => ok(res, await teamSvc.whoAmI(await viewerOf(req)))));
 router.get("/makers", wrap(async (req, res) => { requireStaffOrThrow((await viewerOf(req)).subject); ok(res, await teamSvc.makers()); }));
 router.get("/team", wrap(async (req, res) => { requireStaffOrThrow((await viewerOf(req)).subject); ok(res, await teamSvc.team()); }));
+
+/** Active UMS chapters for pickers (names only). Anyone who works in a YPF app may read it. */
+router.get("/chapters", requireStaff, wrap(async (_req, res) => ok(res, await activeChapters())));
 
 router.get("/volunteers", wrap(async (req, res) => ok(res, await vol.listVolunteers(await viewerOf(req)))));
 
