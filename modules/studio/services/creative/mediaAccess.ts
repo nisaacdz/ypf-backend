@@ -50,7 +50,7 @@ export async function canOpenMedia(c: Caller, mediaId: string, uploadedBy: strin
   if (vt) return true;
 
   // Templates are offered the way the template list offers them: published, or the person's own draft (the comms lead sees all).
-  const offered = c.isLead ? undefined : or(eq(StudioTemplates.status, "published"), and(eq(StudioTemplates.status, "draft"), eq(StudioTemplates.createdBy, c.userId)));
+  const offered = c.isLead || c.oversight ? undefined : or(eq(StudioTemplates.status, "published"), and(eq(StudioTemplates.status, "draft"), eq(StudioTemplates.createdBy, c.userId)));
   const [t] = await dbClient.db.select({ id: StudioTemplates.id }).from(StudioTemplates).where(and(has(StudioTemplates.layouts), offered)).limit(1);
   return !!t;
 }

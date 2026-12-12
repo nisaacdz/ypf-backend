@@ -103,6 +103,7 @@ export async function runChecks(d: DesignRow): Promise<CheckItemJson[]> {
 
 export async function brandCheckDesign(c: Caller, id: string): Promise<CheckItemJson[]> {
   c.need(P.LIBRARY_READ);
+  c.refuseReadOnly();
   const d = await loadDesign(id);
   if (!(await visibleTo(c, d))) throw new ApiError("Design not found", 404);
   const results = await runChecks(d);

@@ -15,7 +15,7 @@ import { StudioPermissions as P } from "../../policies";
 import { StudioEvents } from "../events";
 import { livePostCount, livePosts, refreshAssetStatuses } from "../consent";
 import { readBlob } from "../blobs";
-import { accessFor, canSeeMinorEvidence, hasGlobal, type Viewer } from "./access";
+import { accessFor, canSeeMinorEvidence, hasGlobal, readAccessFor, type Viewer } from "./access";
 import { auditLib } from "./audit";
 import { CONTACT_CONTEXT } from "./assetDto";
 import { claimEvidence } from "./evidence";
@@ -116,7 +116,7 @@ export async function assetIdsOf(db: DbOrTx, personIds: string[]): Promise<strin
 }
 
 export async function listPeople(v: Viewer): Promise<(ConsentPersonDto & { assetCount: number; livePosts: number })[]> {
-  const access = accessFor(v, P.CONSENT_EDIT);
+  const access = readAccessFor(v, P.CONSENT_EDIT);
   const reach = await reachablePeople(v, access);
   const all = (await peopleDtos(v)).filter((p) => !reach || reach.has(p.id));
   if (!all.length) return [];
@@ -205,7 +205,7 @@ export async function signConsent(v: Viewer, i: SignInput & { signatureId: strin
 
 /** The evidence file of a consent, or 404. Children's forms: comms lead and safeguarding lead only. */
 export async function consentEvidenceFile(v: Viewer, consentId: string) {
-  accessFor(v, P.CONSENT_EDIT);
+  readAccessFor(v, P.CONSENT_EDIT);
   const row = await oneConsent(consentId);
   if (!row || !row.c.evidenceBlobId) throw new ApiError("Not found", 404);
   if (row.minor && !canSeeMinorEvidence(v)) throw new ApiError("Consent forms for children are for the comms lead and the safeguarding lead.", 403, "RESTRICTED");

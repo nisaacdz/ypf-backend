@@ -78,7 +78,7 @@ export async function requestRenders(c: Caller, videoId: string, input: unknown)
 }
 
 export async function rendersOf(c: Caller, videoId: string): Promise<RenderDto[]> {
-  await loadProject(c, videoId);
+  await loadProject(c, videoId, true);
   return (await dbClient.db.select().from(StudioRenderJobs).where(eq(StudioRenderJobs.videoId, videoId)).orderBy(desc(StudioRenderJobs.createdAt)).limit(50)).map(toDto);
 }
 
@@ -89,15 +89,15 @@ export async function recentRenders(c: Caller): Promise<RenderDto[]> {
   return (await dbClient.db.select().from(StudioRenderJobs).where(where).orderBy(desc(StudioRenderJobs.createdAt)).limit(200)).map(toDto);
 }
 
-async function ownRow(c: Caller, id: string): Promise<Row> {
+async function ownRow(c: Caller, id: string, read = false): Promise<Row> {
   const [r] = await dbClient.db.select().from(StudioRenderJobs).where(eq(StudioRenderJobs.id, id));
   if (!r) throw new ApiError("Not found", 404);
-  await loadProject(c, r.videoId);
+  await loadProject(c, r.videoId, read);
   return r;
 }
 
 export async function getRender(c: Caller, id: string): Promise<RenderDto> {
-  return toDto(await ownRow(c, id));
+  return toDto(await ownRow(c, id, true));
 }
 
 export async function cancelRender(c: Caller, id: string): Promise<RenderDto> {

@@ -13,6 +13,7 @@ import { StudioAssets, type StudioPosts } from "../../db/schema";
 import { StudioPermissions as P } from "../../policies";
 import { accessOf, inScope, type Access } from "../library/access";
 import { holds, viewerFor, type Viewer } from "../work/access";
+import { holdsOversight } from "../oversight";
 
 import type { Caller } from "../creative/access";
 
@@ -24,20 +25,26 @@ export interface Reader {
   viewer: Viewer;
   level: "all" | "scoped" | "published";
   scope: Access | null;
+  /** Read-only oversight: sees every post like the comms lead, but never the partners' private approval links. */
+  hideLinks: boolean;
 }
 
 export function readerFor(viewer: Viewer): Reader {
   const subject: Subject = viewer.subject;
-  if (holds(subject, P.LIBRARY_READ)) return { viewer, level: "all", scope: null };
+  const hideLinks = holdsOversight(subject) && !holds(subject, P.PUBLISH);
+  if (holdsOversight(subject) || holds(subject, P.LIBRARY_READ)) return { viewer, level: "all", scope: null, hideLinks };
   const scope = accessOf(subject, P.LIBRARY_READ);
-  if (scope) return { viewer, level: "scoped", scope };
-  if (holds(subject, P.AUDIT_READ)) return { viewer, level: "published", scope: null };
+  if (scope) return { viewer, level: "scoped", scope, hideLinks };
+  if (holds(subject, P.AUDIT_READ)) return { viewer, level: "published", scope: null, hideLinks };
   throw new ApiError("You don't have access to YPF Studio.", 403, "NOT_STUDIO");
 }
 
 export async function readerOf(constituentId: string): Promise<Reader> {
   return readerFor(await viewerFor(constituentId));
 }
+
+/** The reader for the person making this request, from the grants already loaded for it (includes legacy roles such as ADMIN.SUPER_ADMIN). */
+export const readerOfCaller = (c: Caller): Reader => readerFor({ constituentId: c.userId, subject: c.subject });
 
 /** Whether a scoped reader's chapter or project covers every one of these assets (anyone else: always). */
 export async function assetsInReach(r: Reader, assetIds: string[]): Promise<boolean> {

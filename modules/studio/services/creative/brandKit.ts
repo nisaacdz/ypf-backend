@@ -134,7 +134,7 @@ export async function proposeBrandKit(c: Caller, input: unknown, reason: string)
 
 /** The lead sees everyone's proposals; designers see their own. */
 export async function listBrandProposals(c: Caller): Promise<BrandProposalDto[]> {
-  const lead = c.can(P.BRAND_MANAGE);
+  const lead = c.can(P.BRAND_MANAGE) || c.oversight;
   if (!lead && !c.can(P.BRAND_DRAFT)) return [];
   // A proposal written against an older kit can no longer be applied.
   await outdateProposals(dbClient.db, (await activeKitRow()).version);

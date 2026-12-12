@@ -13,6 +13,7 @@ import { getAuthState, getRequestSubject, scopesFor, actorFromRequest, requestCo
 import type { Request } from "express";
 import { StudioAssets } from "../../db/schema";
 import { StudioRoles } from "../../policies";
+import { holdsOversight } from "../oversight";
 
 export interface Viewer {
   constituentId: string;
@@ -40,6 +41,18 @@ export function accessFor(v: Viewer, permission: string): Access {
   if (!access) throw new ApiError("You don't have permission to do this.", 403, "NO_GRANT");
   return access;
 }
+
+/**
+ * For READ paths only. Same as `accessFor`, but the UMS super admin (read-only oversight) gets global scope
+ * without holding the Studio role the read normally asks for. Never use it in a path that changes something.
+ */
+export function readAccessFor(v: Viewer, permission: string): Access {
+  if (v.auth.aal >= 2 && !accessOf(v.subject, permission) && holdsOversight(v.subject)) return { global: true, chapters: [], projects: [] };
+  return accessFor(v, permission);
+}
+
+/** Oversight (read-only), who sees the whole library and register but is not Studio staff. */
+export const isOversightViewer = (v: Viewer): boolean => v.auth.aal >= 2 && holdsOversight(v.subject);
 
 /** The scopes a subject holds a permission at, or null when none (no session check: for callers that have no request). */
 export function accessOf(subject: Subject, permission: string): Access | null {

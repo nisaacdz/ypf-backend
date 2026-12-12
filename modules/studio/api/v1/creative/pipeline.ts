@@ -17,7 +17,8 @@ const Id = z.object({ id: z.uuid() });
 const idOf = (req: { Params?: unknown }) => (req.Params as z.infer<typeof Id>).id;
 
 router.get("/video-tools/status", wrap(async (req, res) => {
-  (await callerOf(req)).need("studio.media.edit");
+  const c = await callerOf(req);
+  if (!c.oversight) c.need("studio.media.edit");
   ok(res, await videoToolStatus());
 }));
 

@@ -59,7 +59,7 @@ export function registerIntegrations(): void {
       .where(and(eq(StudioPosts.status, "scheduled"), lte(StudioPosts.scheduledAt, week)))
       .orderBy(StudioPosts.scheduledAt)
       .limit(100);
-    const upcoming = (await postDtos((await visiblePosts(reader, upcomingRows)).slice(0, 20))).rows;
+    const upcoming = (await postDtos((await visiblePosts(reader, upcomingRows)).slice(0, 20), reader)).rows;
     const reviewing = await dbClient.db.select().from(StudioPosts).where(eq(StudioPosts.status, "in_review"));
     const since = new Date(Date.now() - 30 * 86_400_000);
     const published = await dbClient.db

@@ -22,7 +22,7 @@ import "../../../services/assist";
 import { assistantAct, assistantChat, assistantChats, assistantDelete, assistantSend, shareChat, sharedChats } from "../../../services/ai/assistant";
 import { askGtai } from "../../../services/ai/gtai";
 import { callerOf, ok, wrap } from "../../util";
-import { MEDIA_WORKERS, STUDIO_PEOPLE, needAny } from "./access";
+import { MEDIA_WORKERS, STUDIO_PEOPLE, needAny, refuseReadOnlyOversight } from "./access";
 
 const router = Router();
 const Id = z.object({ id: z.uuid() });
@@ -76,6 +76,7 @@ router.post("/ai/assistant/chats/:id/share", idempotent({ required: false }), va
 
 router.post("/ai/gtai", validateBody(z.object({ question: z.string().min(2).max(500) })), wrap(async (req, res) => {
   await needAny(req, STUDIO_PEOPLE);
+  await refuseReadOnlyOversight(req);
   const c = callerOf(req);
   ok(res, await askGtai(c.actor, (req.Body as { question: string }).question, c.request));
 }));

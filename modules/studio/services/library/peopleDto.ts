@@ -3,7 +3,7 @@ import { asc, desc, eq, inArray } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import { StudioConsentPeople, StudioConsents, type StudioScopeName } from "../../db/schema";
 import { StudioPermissions as P } from "../../policies";
-import { canSeeMinorEvidence, hasGlobal, type Viewer } from "./access";
+import { canSeeMinorEvidence, hasGlobal, isOversightViewer, type Viewer } from "./access";
 
 export interface ConsentDto {
   id: string;
@@ -32,7 +32,7 @@ export interface ConsentPersonDto {
 export const GROUP_SHEET_NAME = "Event participants";
 
 /** Who may read the consent register: staff who record consent. Others (volunteers) see names of adults and status only. */
-export const canReadRegister = (v: Viewer): boolean => hasGlobal(v, P.CONSENT_EDIT);
+export const canReadRegister = (v: Viewer): boolean => hasGlobal(v, P.CONSENT_EDIT) || isOversightViewer(v);
 
 export async function peopleDtos(v: Viewer, ids?: string[]): Promise<ConsentPersonDto[]> {
   if (ids && ids.length === 0) return [];

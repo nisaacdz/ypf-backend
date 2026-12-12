@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { validateBody, validateParams, validateQuery } from "@/shared/middlewares/validate";
 import { ok, wrap } from "../../util";
-import { callerOf, readerOf } from "../../../services/publishing/access";
+import { callerOf, readerOfCaller } from "../../../services/publishing/access";
 import { viewerOf } from "../../../services/library/access";
 import * as Posts from "../../../services/publishing/posts";
 import * as Review from "../../../services/publishing/review";
@@ -22,7 +22,7 @@ const idOf = (req: { Params?: unknown }) => (req.Params as z.infer<typeof Id>).i
 async function reading(req: Parameters<typeof callerOf>[0]) {
   const c = await callerOf(req);
   c.needAny([P.LIBRARY_READ, P.AUDIT_READ]);
-  return { c, r: await readerOf(c.userId) };
+  return { c, r: readerOfCaller(c) };
 }
 
 router.get("/posts", validateQuery(Range), wrap(async (req, res) => {
@@ -39,7 +39,7 @@ router.get("/posts/:id", validateParams(Id), wrap(async (req, res) => {
 router.post("/posts", holds(P.EDIT), validateBody(Posts.CreatePost), wrap(async (req, res) => {
   const c = await callerOf(req);
   c.need(P.EDIT);
-  ok(res, { id: await Posts.createPost(c, await readerOf(c.userId), req.Body as z.infer<typeof Posts.CreatePost>) }, 201);
+  ok(res, { id: await Posts.createPost(c, readerOfCaller(c), req.Body as z.infer<typeof Posts.CreatePost>) }, 201);
 }));
 
 router.patch("/posts/:id", validateParams(Id), validateBody(Posts.UpdatePost), wrap(async (req, res) => {
@@ -66,20 +66,20 @@ router.post("/posts/:id/review", validateParams(Id), validateBody(Review.Decisio
 router.post("/posts/:id/comments", validateParams(Id), validateBody(Review.CommentBody), wrap(async (req, res) => {
   const c = await callerOf(req);
   const b = req.Body as z.infer<typeof Review.CommentBody>;
-  ok(res, { id: await Review.commentOnPost(c, await readerOf(c.userId), idOf(req), b.text, b.anchor) }, 201);
+  ok(res, { id: await Review.commentOnPost(c, readerOfCaller(c), idOf(req), b.text, b.anchor) }, 201);
 }));
 
 router.post("/posts/:id/comments/:commentId/resolve", validateParams(Comment), validateBody(z.object({ resolved: z.boolean().default(true) })), wrap(async (req, res) => {
   const c = await callerOf(req);
   const p = req.Params as z.infer<typeof Comment>;
-  await Review.resolveComment(c, await readerOf(c.userId), p.id, p.commentId, (req.Body as { resolved: boolean }).resolved);
+  await Review.resolveComment(c, readerOfCaller(c), p.id, p.commentId, (req.Body as { resolved: boolean }).resolved);
   ok(res, null);
 }));
 
 router.post("/posts/:id/partner-approvals", validateParams(Id), validateBody(Partner.PartnerAsk), wrap(async (req, res) => {
   const c = await callerOf(req);
   const b = req.Body as z.infer<typeof Partner.PartnerAsk>;
-  ok(res, { token: await Partner.requestPartnerApproval(c, await readerOf(c.userId), idOf(req), b.partner, b.email) }, 201);
+  ok(res, { token: await Partner.requestPartnerApproval(c, readerOfCaller(c), idOf(req), b.partner, b.email) }, 201);
 }));
 
 router.post("/posts/:id/schedule", validateParams(Id), validateBody(Pub.When), wrap(async (req, res) => {

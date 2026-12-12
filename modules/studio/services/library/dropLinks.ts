@@ -11,7 +11,7 @@ import { getFieldEncryptor } from "@/modules/core/public";
 import { StudioDropLinks, StudioDropUploads } from "../../db/schema";
 import { StudioPermissions as P } from "../../policies";
 import { refreshAssetStatuses } from "../consent";
-import { accessFor, hasGlobal, type Viewer } from "./access";
+import { accessFor, hasGlobal, isOversightViewer, readAccessFor, type Viewer } from "./access";
 import { CONTACT_CONTEXT } from "./assetDto";
 import { auditLib, publicCtx } from "./audit";
 import { eventFor, eventNames, eventRef } from "./events";
@@ -52,8 +52,10 @@ export async function createDropLink(v: Viewer, eventId: string | null, label: s
 }
 
 export async function listDropLinks(v: Viewer): Promise<DropLinkDto[]> {
-  accessFor(v, P.CONSENT_EDIT);
-  const own = hasGlobal(v, P.CONSENT_EDIT) ? undefined : eq(StudioDropLinks.createdBy, v.constituentId);
+  const access = readAccessFor(v, P.CONSENT_EDIT);
+  const own = access.global ? undefined : eq(StudioDropLinks.createdBy, v.constituentId);
+  // Oversight sees the links but never the live address: that is what lets someone upload.
+  const seeToken = hasGlobal(v, P.CONSENT_EDIT) || !isOversightViewer(v);
   const links = await dbClient.db.select().from(StudioDropLinks).where(own).orderBy(desc(StudioDropLinks.createdAt)).limit(200);
   if (!links.length) return [];
   const uploads = await dbClient.db.select().from(StudioDropUploads).where(inArray(StudioDropUploads.linkId, links.map((l) => l.id)));
@@ -63,7 +65,7 @@ export async function listDropLinks(v: Viewer): Promise<DropLinkDto[]> {
       const mine = uploads.filter((u) => u.linkId === l.id);
       const live = !l.revokedAt && l.expiresAt.getTime() > now;
       return {
-        token: live ? await openToken(l.tokenEncrypted, CONTEXT) : `ended-${l.id}`,
+        token: live && !seeToken ? `hidden-${l.id}` : live ? await openToken(l.tokenEncrypted, CONTEXT) : `ended-${l.id}`,
         eventId: l.eventId,
         label: l.label,
         createdBy: l.createdBy ?? "system",

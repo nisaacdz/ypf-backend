@@ -10,8 +10,9 @@ import { StudioDesignRequests, StudioRequestComments, StudioRequestLinks } from 
 import { BOARD_STATUSES, CLOSED, type RequestStatus } from "../../domain/requests";
 import { StudioRoles } from "../../policies";
 import { StudioEvents } from "../events";
-import { auditStudio, canAssign, canMakeWork, hasStudioRole, notFound, scopeLimits, type Caller, type Viewer } from "./access";
+import { auditStudio, canAssign, canMakeWork, hasStudioRole, notFound, scopeLimits, studioGrants, type Caller, type Viewer } from "./access";
 import { namesOf } from "./people";
+import { holdsOversight } from "../oversight";
 import { addHistory, requireVisible } from "./requests";
 import { workTarget, type WorkKind } from "./targets";
 import { eventsByIds } from "./ums";
@@ -60,7 +61,11 @@ export async function reopenRequest(v: Viewer, caller: Caller, id: string): Prom
 export async function commentRequest(v: Viewer, id: string, text: string): Promise<void> {
   const t = text.trim();
   if (t.length < 2) throw new ApiError("Write a comment", 422);
-  await requireVisible(v, id);
+  const r = await requireVisible(v, id);
+  // The UMS super admin reads every request but never writes on one (unless they are its requester or maker).
+  if (holdsOversight(v.subject) && !studioGrants(v.subject).length && r.requesterId !== v.constituentId && r.assigneeId !== v.constituentId) {
+    throw new ApiError("Oversight is read-only: you can read this request but not comment on it.", 403, "OVERSIGHT_READ_ONLY");
+  }
   await dbClient.db.insert(StudioRequestComments).values({ requestId: id, authorId: v.constituentId, text: t });
 }
 
