@@ -21,7 +21,7 @@ import { BOARD_STATUSES, REQUEST_CHANNELS, REQUEST_TYPES } from "../../../domain
 import { ok, wrap } from "../../util";
 import * as flow from "../../../services/work/requestFlow";
 import * as svc from "../../../services/work/requests";
-import { callerFor, day, IdParams, requireAal2, requireStaff, viewerOf } from "./common";
+import { blockOversightOnly, callerFor, day, IdParams, requireAal2, requireStaff, viewerOf } from "./common";
 
 const router = Router();
 router.use(requireAal2);
@@ -50,10 +50,11 @@ const Create = z.object({ ...fields, eventId: fields.eventId.default(null) }).pa
 /** A change names only what it changes (a missing field stays as it is). */
 const Patch = z.object(fields).omit({ from: true, priority: true, urgentReason: true }).partial();
 
-/** Raising a request is open to staff of any app, not only Studio roles. */
+/** Raising a request is open to staff of any app, not only Studio roles (not to board or oversight roles on their own). */
 router.post(
   "/requests",
   requireStaff,
+  blockOversightOnly,
   validateBody(Create),
   wrap(async (req, res) => {
     const id = await svc.createRequest(callerFor(req), req.Body as z.infer<typeof Create>);

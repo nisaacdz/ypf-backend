@@ -147,7 +147,14 @@ export async function partnerDecide(token: string, answer: z.infer<typeof Partne
   const actor = systemActor("partner-link");
   await dbClient.db.transaction(async (tx) => {
     const [fresh] = await tx.select().from(StudioPosts).where(eq(StudioPosts.id, post.id)).for("update");
-    await tx.update(StudioPartnerApprovals).set({ status: answer.decision, note: answer.note, decidedByName: answer.name, decidedAt: new Date() }).where(eq(StudioPartnerApprovals.id, a.id));
+    // One answer per round: only a link still waiting for this partner can be answered. A new review round
+    // (resetPartnerApprovals) makes it pending again. The status test is in the update, so two answers at once can't both win.
+    const decided = await tx
+      .update(StudioPartnerApprovals)
+      .set({ status: answer.decision, note: answer.note, decidedByName: answer.name, decidedAt: new Date() })
+      .where(and(eq(StudioPartnerApprovals.id, a.id), eq(StudioPartnerApprovals.status, "pending"), isNull(StudioPartnerApprovals.revokedAt)))
+      .returning({ id: StudioPartnerApprovals.id });
+    if (!decided.length) throw new ApiError("This answer has already been recorded. If the post changes, you'll be asked again.", 409, "ALREADY_DECIDED");
     await addEvent(tx, post.id, null, `${a.partner} ${answer.decision === "approved" ? "approved" : "asked for changes"} (${answer.name})`);
     await auditPost(tx, { actor, request }, "partner.decided", post.id, { partner: a.partner, decision: answer.decision, by: answer.name }, answer.note || undefined);
     if (answer.decision === "changes" && (fresh.status === "approved" || fresh.status === "scheduled")) await sendBackToReview(tx, fresh, { actor, request, by: null }, `${a.partner} asked for changes: needs review again`);

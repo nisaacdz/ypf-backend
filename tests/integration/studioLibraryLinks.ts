@@ -58,7 +58,7 @@ describe("YPF Studio library: upload links, sign sheets and the hooks", () => {
       const bytes = await photo();
       await pub.up(`/drop/${token}`, bytes, { ...meta, title: "Second", batchId }).expect(201);
       const again = await pub.up(`/drop/${token}`, bytes, { ...meta, title: "Second again", batchId }).expect(201);
-      expect(again.body.data.received).toBe(0);
+      expect(again.body.data.received).toBe(1); // the same answer as for a new file (no hash oracle)
 
       const rows = await dbClient.db.select().from(StudioAssets).where(eq(StudioAssets.dropUploadId, batchId));
       expect(rows).toHaveLength(2);

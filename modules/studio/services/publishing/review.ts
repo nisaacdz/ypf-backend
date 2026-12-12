@@ -15,7 +15,7 @@ import { StudioPosts, StudioReviewComments, StudioReviews } from "../../db/schem
 import { StudioPermissions as P } from "../../policies";
 import { auditPost, mustSee, type Caller, type Reader } from "./access";
 import { assertGate } from "./gate";
-import { addEvent, hasDecisions, refreshSnapshot } from "./lifecycle";
+import { addEvent, hasDecisions, refreshSnapshot, resetPartnerApprovals } from "./lifecycle";
 import { loadPost } from "./posts";
 import { currentHash } from "./subject";
 
@@ -40,6 +40,8 @@ export async function submitPost(c: Caller, id: string, proposedAt: string | nul
     await assertGate(fresh, tx);
     const round = (await hasDecisions(tx, post)) ? post.reviewRound + 1 : post.reviewRound;
     await tx.update(StudioPosts).set({ status: "in_review", reviewRound: round, scheduledAt: proposedAt ? new Date(proposedAt) : null, declineReason: null, updatedAt: new Date() }).where(eq(StudioPosts.id, id));
+    // A new round asks partners again; their earlier answer is final only for the round it was given in.
+    if (round > post.reviewRound) await resetPartnerApprovals(tx, id);
     await addEvent(tx, id, c.userId, "Sent for review");
     await auditPost(tx, c, "post.submitted", id, { round, proposedAt, sensitive: post.sensitive, hash: fresh.subjectHash });
   });

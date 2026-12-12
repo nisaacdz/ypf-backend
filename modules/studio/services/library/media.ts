@@ -1,6 +1,6 @@
 /**
  * Turning an uploaded file into something safe to keep: the type is read from the bytes, photos are
- * decoded and re-encoded (which removes EXIF, GPS included, and anything hidden in a polyglot file),
+ * decoded and re-encoded (animated GIFs too, frame by frame; this removes EXIF, GPS included, and anything hidden in a polyglot file),
  * oversized pixel counts are refused, and a poster is made for video. Used by signed-in uploads and
  * by the public upload link.
  */
@@ -38,16 +38,21 @@ export async function prepareMedia(buffer: Buffer, posterBuffer: Buffer | null, 
 
   if (type.kind === "image") {
     try {
-      const base = sharp(buffer, { limitInputPixels: MAX_PIXELS, failOn: "error", animated: type.mime === "image/gif" });
-      if (type.mime === "image/gif") {
-        const meta = await base.metadata();
-        return { kind: "photo", stored: buffer, poster: null, sha256, width: meta.width ?? null, height: meta.pageHeight ?? meta.height ?? null, durationMs: null };
+      const gif = type.mime === "image/gif";
+      const base = sharp(buffer, { limitInputPixels: MAX_PIXELS, failOn: "error", animated: gif });
+      if (gif) {
+        // Re-encoded like every other image (comments, application blocks and anything appended after the last frame
+        // are dropped); the frames, their timing and the loop count are kept. The pixel limit covers all frames together.
+        const { data, info } = await base.gif().toBuffer({ resolveWithObject: true });
+        if (data.length > BLOB_LIMITS.image) throw new ApiError(`That file is too large. The limit is ${Math.round(BLOB_LIMITS.image / 1024 / 1024)} MB.`, 413, "FILE_TOO_LARGE");
+        return { kind: "photo", stored: data, poster: null, sha256, width: info.width, height: info.pageHeight ?? info.height, durationMs: null };
       }
       const oriented = base.rotate();
       const encoded = type.mime === "image/png" ? oriented.png({ compressionLevel: 9 }) : type.mime === "image/webp" ? oriented.webp({ quality: 92 }) : oriented.jpeg({ quality: 92 });
       const { data, info } = await encoded.toBuffer({ resolveWithObject: true });
       return { kind: "photo", stored: data, poster: null, sha256, width: info.width, height: info.height, durationMs: null };
-    } catch {
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       throw new ApiError("That image couldn't be read. Try saving it again as a JPG or PNG.", 400, "UNREADABLE_IMAGE");
     }
   }

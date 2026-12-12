@@ -130,17 +130,19 @@ describe("YPF Studio work: role changes, audit and dashboard", () => {
       }
     });
 
-    it("gives zeros and empty lists for areas that haven't registered, and merges the ones that have", async () => {
+    it("has the screen's shape from every area, merges what areas add, and skips one that fails", async () => {
       await get(member, "/dashboard").expect(403);
       const empty = (await get(designer, "/dashboard").expect(200)).body.data.data;
-      expect(empty).toMatchObject({ upcoming: [], inReview: 0, recent: [], published30: 0, needsConsent: 0, ai: { spent: expect.stringMatching(/^\d+\.\d{2}$/), cap: expect.stringMatching(/^\d+\.\d{2}$/), mine: expect.stringMatching(/^\d+\.\d{2}$/), perUser: expect.stringMatching(/^\d+\.\d{2}$/) } });
+      // What the other areas report depends on the data in the database, so check the shape, not the figures.
+      const money = expect.stringMatching(/^\d+\.\d{2}$/);
+      expect(empty).toMatchObject({ upcoming: expect.any(Array), inReview: expect.any(Number), recent: expect.any(Array), published30: expect.any(Number), needsConsent: expect.any(Number), ai: { spent: money, cap: money, mine: money, perUser: money } });
       expect(empty.myRequests.map((r: { title: string }) => r.title)).toContain(`Linked ${tag}`);
       expect(empty.myRequests.every((r: { status: string }) => ["todo", "doing", "review"].includes(r.status))).toBe(true);
 
       registerDashboardPart("test.publishing", async () => ({ inReview: 3, published30: 7 }));
       registerDashboardPart("test.broken", async () => { throw new Error("boom"); });
       const merged = (await get(designer, "/dashboard").expect(200)).body.data.data;
-      expect(merged).toMatchObject({ inReview: 3, published30: 7, needsConsent: 0, recent: [] });
+      expect(merged).toMatchObject({ inReview: 3, published30: 7, needsConsent: expect.any(Number), recent: expect.any(Array) });
     });
   });
 });

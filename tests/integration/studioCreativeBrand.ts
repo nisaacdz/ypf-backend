@@ -137,7 +137,8 @@ describe("YPF Studio creative: brand kit, fonts and embedded media", () => {
     await upload(designer2, "/fonts", FONT, "a.woff2", { name: `caveat ${tag}` }).expect(409);
 
     expect((await api(contributor).get("/fonts").expect(200)).body.data.map((x: { id: string }) => x.id)).toContain(f.id);
-    const file = await api(volunteer).get(`/fonts/${f.id}/file`).expect(200);
+    await api(volunteer).get(`/fonts/${f.id}/file`).expect(404); // a scoped volunteer opens a font only through a design they can see (studioHardening)
+    const file = await api(contributor).get(`/fonts/${f.id}/file`).expect(200);
     expect(file.headers["content-type"]).toBe("font/woff2");
     expect(file.headers["x-content-type-options"]).toBe("nosniff");
     await api(member).get(`/fonts/${f.id}/file`).expect(403);
@@ -154,7 +155,8 @@ describe("YPF Studio creative: brand kit, fonts and embedded media", () => {
     await upload(designer, "/creative-media", Buffer.from("just text"), "a.txt").expect(400);
     const m = (await upload(designer, "/creative-media", PNG, "a.png").expect(201)).body.data;
     expect(m).toMatchObject({ kind: "image", mime: "image/png" });
-    const got = await api(contributor).get(`/creative-media/${m.id}`).expect(200);
+    await api(contributor).get(`/creative-media/${m.id}`).expect(404); // not embedded anywhere yet: only its uploader (see studioHardening)
+    const got = await api(designer).get(`/creative-media/${m.id}`).expect(200);
     expect(got.headers["content-type"]).toBe("image/png");
     await api(member).get(`/creative-media/${m.id}`).expect(403);
     await api(designer).get(`/creative-media/${randomUUID()}`).expect(404);
