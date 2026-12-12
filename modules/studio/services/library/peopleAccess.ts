@@ -4,7 +4,7 @@ import dbClient from "@/configs/db";
 import { ApiError } from "@/shared/types";
 import { StudioAssets, StudioConsentPeople, StudioFaceRegions } from "../../db/schema";
 import { StudioPermissions as P } from "../../policies";
-import { accessFor, assetScope, type Access, type Viewer } from "./access";
+import { readAccessFor, assetScope, type Access, type Viewer } from "./access";
 
 export async function reachablePeople(v: Viewer, access: Access): Promise<Set<string> | null> {
   if (access.global) return null;
@@ -15,7 +15,7 @@ export async function reachablePeople(v: Viewer, access: Access): Promise<Set<st
 }
 
 export async function visiblePersonFor(v: Viewer, personId: string): Promise<void> {
-  const access = accessFor(v, P.CONSENT_EDIT);
+  const access = readAccessFor(v, P.CONSENT_EDIT);
   const reach = await reachablePeople(v, access);
   if (reach && !reach.has(personId)) throw new ApiError("Not found", 404);
 }

@@ -11,7 +11,7 @@ import type { RequestContext } from "@/modules/core/public";
 import { StudioSignSheets } from "../../db/schema";
 import { StudioPermissions as P } from "../../policies";
 import { storeBlob } from "../blobs";
-import { accessFor, hasGlobal, type Viewer } from "./access";
+import { accessFor, hasGlobal, isOversightViewer, readAccessFor, type Viewer } from "./access";
 import { auditLib, publicCtx } from "./audit";
 import { looksSigned } from "./evidence";
 import { eventFor, eventNames } from "./events";
@@ -58,12 +58,14 @@ export async function createSignSheet(v: Viewer, eventId: string | null, label: 
 }
 
 export async function listSignSheets(v: Viewer): Promise<SignSheetDto[]> {
-  accessFor(v, P.CONSENT_EDIT);
-  const own = hasGlobal(v, P.CONSENT_EDIT) ? undefined : eq(StudioSignSheets.createdBy, v.constituentId);
+  const access = readAccessFor(v, P.CONSENT_EDIT);
+  const own = access.global ? undefined : eq(StudioSignSheets.createdBy, v.constituentId);
+  // Oversight sees the sheets but never the live address: that is what lets someone sign.
+  const seeToken = hasGlobal(v, P.CONSENT_EDIT) || !isOversightViewer(v);
   const rows = await dbClient.db.select().from(StudioSignSheets).where(own).orderBy(desc(StudioSignSheets.createdAt)).limit(200);
   return Promise.all(
     rows.map(async (r) => ({
-      token: !r.revokedAt && r.expiresAt.getTime() > Date.now() ? await openToken(r.tokenEncrypted, CONTEXT) : `ended-${r.id}`,
+      token: !r.revokedAt && r.expiresAt.getTime() > Date.now() ? (seeToken ? await openToken(r.tokenEncrypted, CONTEXT) : `hidden-${r.id}`) : `ended-${r.id}`,
       eventId: r.eventId,
       label: r.label,
       createdBy: r.createdBy ?? "system",

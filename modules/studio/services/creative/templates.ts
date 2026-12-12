@@ -81,7 +81,7 @@ export async function listTemplates(c: Caller): Promise<TemplateDto[]> {
   const rows = await dbClient.db
     .select()
     .from(StudioTemplates)
-    .where(c.isLead ? undefined : or(eq(StudioTemplates.status, "published"), and(eq(StudioTemplates.status, "draft"), eq(StudioTemplates.createdBy, c.userId))))
+    .where(c.isLead || c.oversight ? undefined : or(eq(StudioTemplates.status, "published"), and(eq(StudioTemplates.status, "draft"), eq(StudioTemplates.createdBy, c.userId))))
     .orderBy(sql`${StudioTemplates.createdAt} desc`);
   return rows.map(toDto);
 }

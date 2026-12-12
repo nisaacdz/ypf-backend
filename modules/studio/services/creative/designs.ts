@@ -218,6 +218,7 @@ const CommentBody = z.object({
 
 export async function commentDesign(c: Caller, id: string, input: unknown): Promise<DesignCommentDto[]> {
   c.need(P.LIBRARY_READ);
+  c.refuseReadOnly();
   const b = parseBody(CommentBody, input);
   const d = await loadDesign(id);
   if (!(await visibleTo(c, d))) throw new ApiError("Not found", 404);
@@ -234,6 +235,7 @@ export async function designComments(id: string): Promise<DesignCommentDto[]> {
 
 export async function resolveDesignComment(c: Caller, id: string, commentId: string, resolved: boolean): Promise<void> {
   c.need(P.LIBRARY_READ);
+  c.refuseReadOnly();
   const d = await loadDesign(id);
   if (!(await visibleTo(c, d))) throw new ApiError("Not found", 404);
   const done = await dbClient.db

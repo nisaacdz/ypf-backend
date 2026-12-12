@@ -22,6 +22,7 @@ import {
   type Subject,
 } from "@/modules/core/public";
 import { StudioPermissions as P } from "../../policies";
+import { holdsOversight } from "../oversight";
 
 export type Level = "full" | "scoped";
 
@@ -40,6 +41,12 @@ export interface Caller {
   scoped: boolean;
   /** True for the comms lead (brand management). */
   isLead: boolean;
+  /** The caller's grants (core subject), for services that build their own viewer. */
+  subject: Subject;
+  /** The UMS super admin: reads everything with global scope, changes nothing (no Studio write permission). */
+  oversight: boolean;
+  /** Throws 403 for someone who holds read-only oversight and no working role. For POST routes that only need LIBRARY_READ. */
+  refuseReadOnly(): void;
   /** Throws PIN_REQUIRED unless the approval PIN was just entered for this action. */
   confirmWithPin(): void;
 }
@@ -99,6 +106,13 @@ export async function callerOf(req: Request): Promise<Caller> {
     // A volunteer can edit but holds none of the team permissions.
     scoped: level(P.EDIT) === "scoped" && !can(P.CONSENT_EDIT) && !can(P.BRAND_DRAFT) && !can(P.BRAND_MANAGE) && !can(P.APPROVE) && !can(P.AUDIT_READ),
     isLead: can(P.BRAND_MANAGE),
+    subject,
+    oversight: holdsOversight(subject),
+    refuseReadOnly() {
+      if (holdsOversight(subject) && ![P.EDIT, P.APPROVE, P.PUBLISH, P.CONSENT_EDIT, P.BRAND_DRAFT, P.BRAND_MANAGE].some((x) => can(x))) {
+        throw new ApiError("Read-only access: you can look at this but not change it.", 403, "OVERSIGHT_READ_ONLY");
+      }
+    },
     confirmWithPin() {
       if (!hasFreshApproval(auth)) throw new ApiError(MESSAGES.PIN_REQUIRED, 403, "PIN_REQUIRED");
     },

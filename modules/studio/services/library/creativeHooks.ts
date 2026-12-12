@@ -5,7 +5,7 @@
  */
 import { and, count, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import dbClient from "@/configs/db";
-import { loadSubject } from "@/modules/core/public";
+import { loadSubject, type Subject } from "@/modules/core/public";
 import { StudioAssets, StudioFaceRegions } from "../../db/schema";
 import { StudioPermissions as P } from "../../policies";
 import { registerAssetFacts, registerAssetScope } from "../creative/hooks";
@@ -44,8 +44,8 @@ export function registerCreativeHooks(): void {
 }
 
 /** The library's part of the Studio home page: the newest media this person may see, and how much can't be published yet. */
-export async function dashboardPart(v: { constituentId: string }) {
-  const subject = await loadSubject(v.constituentId);
+export async function dashboardPart(v: { constituentId: string; subject?: Subject }) {
+  const subject = v.subject ?? (await loadSubject(v.constituentId));
   const access = accessOf(subject, P.LIBRARY_READ);
   if (!access) return { recent: [], needsConsent: 0 };
   const scope = andScope(access, isNull(StudioAssets.archivedAt));

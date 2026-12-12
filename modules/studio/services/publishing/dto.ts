@@ -48,7 +48,7 @@ const group = <T, K>(list: T[], key: (t: T) => K) => {
   return m;
 };
 
-export async function postDtos(rows: PostRow[]): Promise<{ rows: PostDto[]; names: Record<string, string> }> {
+export async function postDtos(rows: PostRow[], reader?: { hideLinks: boolean }): Promise<{ rows: PostDto[]; names: Record<string, string> }> {
   if (!rows.length) return { rows: [], names: {} };
   const ids = rows.map((r) => r.id);
   const db = dbClient.db;
@@ -89,7 +89,7 @@ export async function postDtos(rows: PostRow[]): Promise<{ rows: PostDto[]; name
       partnerApprovals: await Promise.all(
         (paBy.get(p.id) ?? []).map(async (a) => ({
           // The link can be copied again while it is waiting for an answer; afterwards it is only a label.
-          token: a.status === "pending" && a.expiresAt.getTime() > now ? await openToken(a.tokenEncrypted, PARTNER_CONTEXT).catch(() => `ended-${a.id}`) : `ended-${a.id}`,
+          token: a.status === "pending" && a.expiresAt.getTime() > now && !reader?.hideLinks ? await openToken(a.tokenEncrypted, PARTNER_CONTEXT).catch(() => `ended-${a.id}`) : `ended-${a.id}`,
           partner: a.partner,
           email: a.email,
           status: a.status,

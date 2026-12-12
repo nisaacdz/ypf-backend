@@ -25,3 +25,10 @@ export async function needAny(req: Request, perms: string[]): Promise<void> {
   if (r.reason === "MFA_REQUIRED") throw new ApiError("Sign in with two-step verification to use YPF Studio.", 403, "MFA_REQUIRED");
   throw new ApiError("You don't have permission to do this.", 403, r.reason);
 }
+
+/** Read-only oversight can read usage and prices but never spends budget: refuses someone who holds oversight and no media-work permission. */
+export async function refuseReadOnlyOversight(req: Request): Promise<void> {
+  if ((await holdsAny(req, [P.OVERSIGHT_READ])).ok && !(await holdsAny(req, MEDIA_WORKERS)).ok) {
+    throw new ApiError("Read-only access: the assistant spends the AI budget, so it isn't open to oversight.", 403, "OVERSIGHT_READ_ONLY");
+  }
+}

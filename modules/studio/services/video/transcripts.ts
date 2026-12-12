@@ -88,7 +88,7 @@ export async function transcribeVideo(c: Caller, id: string, input: unknown): Pr
 
 /** The newest transcript of a video (words included), if any. */
 export async function latestTranscript(c: Caller, id: string) {
-  await loadProject(c, id);
+  await loadProject(c, id, true);
   const [row] = await dbClient.db.select().from(StudioTranscripts).where(eq(StudioTranscripts.videoId, id)).orderBy(desc(StudioTranscripts.createdAt)).limit(1);
   return row ? { id: row.id, language: row.language, engine: row.engine, model: row.model, reviewNeeded: row.reviewNeeded, timelineHash: row.timelineHash, text: row.text, segments: row.segments, createdAt: row.createdAt.toISOString() } : null;
 }

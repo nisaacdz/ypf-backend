@@ -77,13 +77,13 @@ export async function listPosts(r: Reader, range: { from?: Date; to?: Date } = {
     .where(conds.length ? and(...conds) : undefined)
     .orderBy(desc(sql`coalesce(${StudioPosts.scheduledAt}, ${StudioPosts.createdAt})`))
     .limit(1000);
-  return postDtos(await visiblePosts(r, rows));
+  return postDtos(await visiblePosts(r, rows), r);
 }
 
 export async function postsByIds(ids: string[], r: Reader): Promise<{ rows: PostDto[]; names: Record<string, string> }> {
   if (!ids.length) return { rows: [], names: {} };
   const rows = await dbClient.db.select().from(StudioPosts).where(inArray(StudioPosts.id, ids));
-  return postDtos(await visiblePosts(r, rows));
+  return postDtos(await visiblePosts(r, rows), r);
 }
 
 export interface PostDetail {
@@ -93,7 +93,7 @@ export interface PostDetail {
 
 export async function getPost(r: Reader, lib: LibViewer, id: string): Promise<PostDetail> {
   const row = await mustSee(r, await dbClient.db.select().from(StudioPosts).where(eq(StudioPosts.id, id)).then((x) => x[0]));
-  const { rows, names } = await postDtos([row]);
+  const { rows, names } = await postDtos([row], r);
   const assetRows = row.assetIds.length ? await dbClient.db.select().from(StudioAssets).where(inArray(StudioAssets.id, row.assetIds)) : [];
   return { post: { ...rows[0], gate: await gateProblems(row), assets: await assetDtos(lib, assetRows) }, names };
 }

@@ -31,6 +31,8 @@ export const StudioPermissions = {
   AUDIT_READ: "studio.audit.read",
   SETTINGS: "studio.settings.manage",
   ROLES_REQUEST: "studio.roles.request",
+  /** Read everything in Studio (library, requests, designs, posts, accounts, AI) and change nothing. UMS oversight only. */
+  OVERSIGHT_READ: "studio.oversight.read",
 } as const;
 
 export const StudioRoles = {
@@ -79,6 +81,11 @@ export function registerStudioPolicies(): void {
   definePermission({ key: P.AUDIT_READ, module: "studio", description: "Read the published log, takedowns, AI spend and audit trail" });
   definePermission({ key: P.SETTINGS, module: "studio", description: "Change Studio settings" });
   definePermission({
+    key: P.OVERSIGHT_READ,
+    module: "studio",
+    description: "See everything happening in Studio, read-only (UMS super admin). Never changes anything, and never opens a child's consent forms.",
+  });
+  definePermission({
     key: P.ROLES_REQUEST,
     module: "studio",
     description: "Ask for someone to be given or lose a Studio role; the UMS super admin approves",
@@ -88,7 +95,7 @@ export function registerStudioPolicies(): void {
     key: StudioRoles.COMMS_LEAD,
     module: "studio",
     label: "Comms lead",
-    permissions: Object.values(P).filter((p) => p !== P.BRAND_DRAFT),
+    permissions: Object.values(P).filter((p) => p !== P.BRAND_DRAFT && p !== P.OVERSIGHT_READ),
     scopeTypes: ["global", "entity"],
     sensitive: true,
   });
@@ -140,5 +147,5 @@ export function registerStudioPolicies(): void {
   // raw library (it holds photos of children). The UMS super admin reads what
   // the Studio auditor does, library included, and can never change anything.
   extendRole(CoreRoles.BOARD_MEMBER, "studio", [P.AUDIT_READ]);
-  extendRole(CoreRoles.OVERSIGHT_ADMIN, "studio", [P.LIBRARY_READ, P.AUDIT_READ]);
+  extendRole(CoreRoles.OVERSIGHT_ADMIN, "studio", [P.LIBRARY_READ, P.AUDIT_READ, P.OVERSIGHT_READ]);
 }

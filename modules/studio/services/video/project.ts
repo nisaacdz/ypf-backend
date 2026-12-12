@@ -21,8 +21,9 @@ export interface Project {
 }
 
 /** The project, if this person may edit it. Volunteers also need every photo and clip to be inside their chapter or project. */
-export async function loadProject(c: Caller, id: string): Promise<Project> {
-  c.need(P.EDIT);
+export async function loadProject(c: Caller, id: string, read = false): Promise<Project> {
+  // Reading (transcript, renders) is open to read-only oversight; anything that changes or starts work needs the edit permission.
+  if (!(read && c.oversight)) c.need(P.EDIT);
   const [row] = await dbClient.db.select().from(StudioVideoProjects).where(eq(StudioVideoProjects.id, id));
   if (!row) throw new ApiError("Not found", 404);
   const parsed = VideoDoc.safeParse(row.doc);
