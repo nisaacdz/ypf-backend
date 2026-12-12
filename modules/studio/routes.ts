@@ -1,13 +1,8 @@
-/**
- * HTTP entry point of YPF Studio, mounted at /api/v1/studio. Only its roles and
- * permissions exist so far (so they can be assigned and /core/me reports
- * them); its endpoints arrive with the Studio backend.
- */
-import { Router } from "express";
-import { authenticate } from "@/shared/middlewares/auth";
+/** HTTP entry point of YPF Studio, mounted at /api/v1/studio. */
 import { registerStudioPolicies } from "./policies";
 
 registerStudioPolicies();
 
-export const studioRouter = Router();
-studioRouter.use(authenticate);
+export { default as studioRouter } from "./api/v1";
+export { default as studioPublicRouter } from "./api/v1/public";
+export { studioJsonBody } from "./api/jsonBody";

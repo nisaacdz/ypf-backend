@@ -35,7 +35,7 @@ import { maintenanceGate } from "@/shared/middlewares/maintenance";
 import { coreRouter } from "@/modules/core/routes";
 import { financeRouter } from "@/modules/finance/routes";
 import { careersRouter, hrRouter } from "@/modules/hr/routes";
-import { studioRouter } from "@/modules/studio/routes";
+import { studioPublicRouter, studioRouter } from "@/modules/studio/routes";
 import { pulseRouter } from "@/modules/pulse/routes";
 import { authenticateLax } from "@/shared/middlewares/auth";
 
@@ -87,6 +87,7 @@ apiRouter.use("/finance", financeRouter);
 apiRouter.use("/hr", hrRouter);
 apiRouter.use("/careers", careersRouter);
 apiRouter.use("/studio", studioRouter);
+apiRouter.use("/studio-public", studioPublicRouter);
 apiRouter.use("/pulse", pulseRouter);
 
 export default apiRouter;

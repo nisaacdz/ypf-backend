@@ -10,6 +10,7 @@ import logger from "@/configs/logger";
 import { registerCoreJobs } from "@/modules/core/public";
 import { registerFinanceJobs } from "@/modules/finance/public";
 import { registerHrJobs } from "@/modules/hr/public";
+import { registerStudioAiJobs, registerStudioEmailJobs, registerStudioPublishingJobs, registerStudioVideoJobs } from "@/modules/studio/public";
 import variables from "@/configs/env";
 
 export async function startWorkers() {
@@ -155,6 +156,10 @@ export async function startWorkers() {
   // ========== Finance (revenue → ledger sync) ==========
   await registerFinanceJobs(boss);
   await registerHrJobs(boss);
+  await registerStudioAiJobs(boss);
+  await registerStudioPublishingJobs(boss);
+  await registerStudioVideoJobs(boss);
+  await registerStudioEmailJobs(boss);
 
   logger.info("All job workers started and scheduled");
 }

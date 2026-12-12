@@ -15,6 +15,7 @@ let registered = false;
 
 export const StudioPermissions = {
   LIBRARY_READ: "studio.library.read",
+  LIBRARY_DELETE: "studio.library.delete",
   UPLOAD: "studio.media.upload",
   CONSENT_EDIT: "studio.consent.edit",
   CONSENT_WITHDRAW: "studio.consent.withdraw",
@@ -48,6 +49,7 @@ export function registerStudioPolicies(): void {
 
   const P = StudioPermissions;
   definePermission({ key: P.LIBRARY_READ, module: "studio", description: "Browse the media library" });
+  definePermission({ key: P.LIBRARY_DELETE, module: "studio", description: "Delete media that isn't used anywhere (otherwise archive it)" });
   definePermission({ key: P.UPLOAD, module: "studio", description: "Upload photos and video" });
   definePermission({ key: P.CONSENT_EDIT, module: "studio", description: "Record and edit consent for people in media" });
   definePermission({
@@ -94,7 +96,7 @@ export function registerStudioPolicies(): void {
     key: StudioRoles.DESIGNER,
     module: "studio",
     label: "Designer",
-    permissions: [P.LIBRARY_READ, P.UPLOAD, P.CONSENT_EDIT, P.EDIT, P.BRAND_DRAFT, P.PUBLISH],
+    permissions: [P.LIBRARY_READ, P.LIBRARY_DELETE, P.UPLOAD, P.CONSENT_EDIT, P.EDIT, P.BRAND_DRAFT, P.PUBLISH],
     scopeTypes: ["global", "entity"],
   });
   defineRole({

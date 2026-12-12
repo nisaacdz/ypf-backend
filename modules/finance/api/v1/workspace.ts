@@ -29,6 +29,7 @@ import { entityOf, inEntity, need, ok, wrap } from "./http";
 
 const workspaceRouter = Router();
 const approvesMoves = (req: Request) => can(P.BUDGET_MOVE_APPROVE, inEntity)(req);
+const notifyOpts = async (req: Request) => ({ approvesBudgetMoves: await approvesMoves(req), booksJournals: await can(P.JOURNAL_CREATE, inEntity)(req) });
 
 workspaceRouter.get("/org-settings", wrap(async (req, res) => ok(res, await getOrgSettings((await entityOf(req)).id))));
 
@@ -66,14 +67,14 @@ workspaceRouter.get(
 
 workspaceRouter.get(
   "/notifications",
-  wrap(async (req, res) => ok(res, await listNotifications((await entityOf(req)).id, actorFromRequest(req), { approvesBudgetMoves: await approvesMoves(req) }))),
+  wrap(async (req, res) => ok(res, await listNotifications((await entityOf(req)).id, actorFromRequest(req), await notifyOpts(req)))),
 );
 
 workspaceRouter.post(
   "/notifications/read",
   validateBody(z.object({ ids: z.array(z.string().max(200)).max(500).optional() })),
   wrap(async (req, res) => {
-    await markNotificationsRead((await entityOf(req)).id, actorFromRequest(req), (req.Body as { ids?: string[] }).ids, { approvesBudgetMoves: await approvesMoves(req) });
+    await markNotificationsRead((await entityOf(req)).id, actorFromRequest(req), (req.Body as { ids?: string[] }).ids, await notifyOpts(req));
     ok(res, null);
   }),
 );
