@@ -21,7 +21,7 @@ async function person(withPhoto: boolean) {
   const [c] = await dbClient.db.insert(schema.Constituents).values({ firstName: "Photo", lastName: "Test", email, profilePhotoId: photoId }).returning();
   made.constituents.push(c.id);
   const cookie = `access_token=${encodeData({ id: randomUUID(), constituentId: c.id, email, fullName: "Photo Test", roles: [], profiles: ["MEMBER"] }, { expiresIn: "1h" })}`;
-  return { cookie };
+  return { cookie, id: c.id };
 }
 
 describe("GET /core/me profile photo", () => {
@@ -38,5 +38,15 @@ describe("GET /core/me profile photo", () => {
     expect(a.body.data.photoUrl.length).toBeGreaterThan(10);
     const b = await request(server).get("/api/v1/core/me").set("Cookie", without.cookie).expect(200);
     expect(b.body.data.photoUrl).toBeNull();
+  });
+
+  it("GET /core/people/photos gives the photo address of the people asked about, and only those who have one", async () => {
+    const withPhoto = await person(true);
+    const without = await person(false);
+    const asker = await person(false);
+    const res = await request(server).get(`/api/v1/core/people/photos?ids=${withPhoto.id},${without.id},not-an-id,${randomUUID()}`).set("Cookie", asker.cookie).expect(200);
+    expect(Object.keys(res.body.data)).toEqual([withPhoto.id]);
+    expect(typeof res.body.data[withPhoto.id]).toBe("string");
+    await request(server).get(`/api/v1/core/people/photos?ids=${withPhoto.id}`).expect(401);
   });
 });
