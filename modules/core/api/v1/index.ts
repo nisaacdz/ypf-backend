@@ -5,7 +5,8 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { z } from "zod";
 import { and, desc, eq, ilike, inArray, isNull, like, lt, or, type SQL } from "drizzle-orm";
 import dbClient from "@/configs/db";
-import { Constituents } from "@/db/schema/core";
+import { Constituents, Media } from "@/db/schema/core";
+import { generatePublicMediaUrl } from "@/shared/utils/files";
 import { authenticate } from "@/shared/middlewares/auth";
 import { validateBody, validateParams, validateQuery } from "@/shared/middlewares/validate";
 import { ApiError, type ApiResponse } from "@/shared/types";
@@ -60,6 +61,28 @@ async function peopleById(ids: (string | null | undefined)[]): Promise<Map<strin
     .where(inArray(Constituents.id, unique));
   return new Map(rows.map((r) => [r.id, { id: r.id, name: `${r.preferredName || r.firstName} ${r.lastName}`.trim(), email: r.orgEmail ?? r.email }]));
 }
+
+/**
+ * Profile photos for people named on a screen (a requester, an assignee, a commenter, a colleague).
+ * Any signed-in person may ask: the same pictures every YPF member already sees in the member lists.
+ * Returns { [constituentId]: photoUrl } for those who have one, nothing else about them.
+ */
+coreRouter.get(
+  "/people/photos",
+  validateQuery(z.object({ ids: z.string().max(4000) })),
+  wrap(async (req, res) => {
+    const ids = [...new Set((req.Query as { ids: string }).ids.split(",").map((s) => s.trim()).filter((s) => z.string().uuid().safeParse(s).success))].slice(0, 100);
+    const rows = ids.length
+      ? await dbClient.db
+          .select({ id: Constituents.id, externalId: Media.externalId })
+          .from(Constituents)
+          .innerJoin(Media, eq(Media.id, Constituents.profilePhotoId))
+          .where(inArray(Constituents.id, ids))
+      : [];
+    res.setHeader("Cache-Control", "private, max-age=300");
+    ok(res, Object.fromEntries(rows.map((r) => [r.id, generatePublicMediaUrl(r.externalId, { resolution: 120 })])));
+  }),
+);
 
 /**
  * Find a person to grant a role to, by name or email. Only for people who
