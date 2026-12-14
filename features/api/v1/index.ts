@@ -36,7 +36,7 @@ import { coreRouter } from "@/modules/core/routes";
 import { financeRouter } from "@/modules/finance/routes";
 import { careersRouter, hrRouter } from "@/modules/hr/routes";
 import { studioPublicRouter, studioRouter } from "@/modules/studio/routes";
-import { pulseRouter } from "@/modules/pulse/routes";
+import { pulsePublicRouter, pulseRouter } from "@/modules/pulse/routes";
 import { authenticateLax } from "@/shared/middlewares/auth";
 
 const apiRouter = Router();
@@ -89,5 +89,6 @@ apiRouter.use("/careers", careersRouter);
 apiRouter.use("/studio", studioRouter);
 apiRouter.use("/studio-public", studioPublicRouter);
 apiRouter.use("/pulse", pulseRouter);
+apiRouter.use("/pulse-public", pulsePublicRouter);
 
 export default apiRouter;

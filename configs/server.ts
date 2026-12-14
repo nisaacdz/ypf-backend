@@ -10,6 +10,7 @@ import cookieParser from "cookie-parser";
 import swaggerUi from "swagger-ui-express";
 import { errorHandler } from "@/shared/middlewares/errorHandler";
 import { studioJsonBody } from "@/modules/studio/routes";
+import { pulseEdge } from "@/modules/pulse/public";
 import variables from "@/configs/env";
 // import { filter } from "@/shared/middlewares";
 import apiRouter from "@/features/api/v1";
@@ -67,6 +68,9 @@ app.use(
   }),
 );
 
+// YPF Pulse: refuses blocked addresses and springs the tripwire before anything else runs (fails open; never blocks private or allow-listed addresses).
+app.use(pulseEdge());
+
 app.use(
   cors({
     origin: variables.security.allowedOrigins,
@@ -89,7 +93,7 @@ app.use(
     // Webhook signatures are computed over the exact bytes sent, so keep them
     // (only for webhook routes) for the signature check.
     verify: (req, _res, buf) => {
-      if (req.url?.startsWith("/api/v1/webhooks/")) req.rawBody = Buffer.from(buf);
+      if (req.url?.startsWith("/api/v1/webhooks/") || req.url?.startsWith("/api/v1/pulse-public/deploys")) req.rawBody = Buffer.from(buf);
     },
   }),
 );

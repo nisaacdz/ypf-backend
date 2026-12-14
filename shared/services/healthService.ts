@@ -154,7 +154,8 @@ export function expectedEveryMinutes(cron: string): number {
 export function isOverdue(lastSucceededAt: Date | null, scheduledSince: Date, everyMinutes: number, now = new Date()): boolean {
   const allowanceMs = (everyMinutes * 2 + 10) * 60_000;
   const since = lastSucceededAt ?? scheduledSince;
-  return now.getTime() - since.getTime() > allowanceMs;
+  // Raw SQL can hand back timestamps as text, so read them as dates here.
+  return now.getTime() - new Date(since).getTime() > allowanceMs;
 }
 
 /**
@@ -183,8 +184,8 @@ export async function jobHeartbeats(now = new Date()): Promise<JobHeartbeat[]> {
     return {
       queue: r.name,
       cron: r.cron,
-      lastSucceededAt: r.lastSucceededAt?.toISOString() ?? null,
-      lastFailedAt: r.lastFailedAt?.toISOString() ?? null,
+      lastSucceededAt: r.lastSucceededAt ? new Date(r.lastSucceededAt).toISOString() : null,
+      lastFailedAt: r.lastFailedAt ? new Date(r.lastFailedAt).toISOString() : null,
       expectedEveryMinutes: every,
       overdue: isOverdue(r.lastSucceededAt, r.scheduledSince, every, now),
     };

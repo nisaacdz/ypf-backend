@@ -44,6 +44,8 @@ export {
   defineSodConflict,
   extendRole,
   getRole,
+  listRoles,
+  conflictsWith,
   SCOPE_TYPES,
 } from "./policy/registry";
 export type { PermissionDef, RoleDef, ScopeType } from "./policy/registry";

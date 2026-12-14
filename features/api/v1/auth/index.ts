@@ -27,6 +27,7 @@ import {
   revokeSession,
 } from "@/modules/core/public";
 import { rateLimit } from "@/shared/middlewares/rateLimit";
+import { assertSignInAllowed, emitSecuritySignal } from "@/shared/security/signalHooks";
 import {
   getAccessCookieOptions,
   getAccessCookieClearVariants,
@@ -42,7 +43,10 @@ authRouter.post(
   authRateLimiter,
   validateBody(UsernameAndPasswordSchema),
   async (req: Request, res: Response, next: NextFunction) => {
+    // YPF Pulse can pause sign-in for one account (automatic 15-minute throttle, or a disabled account).
+    const who = (req.Body as { username?: string })?.username;
     try {
+      assertSignInAllowed(who);
       const { response, accessToken } =
         await authHandler.loginWithUsernameAndPassword(
           req.Body,
@@ -51,9 +55,13 @@ authRouter.post(
 
       clearAccessTokenCookies(res);
       res.cookie("access_token", accessToken, getAccessCookieOptions());
+      emitSecuritySignal({ kind: "auth.login_ok", ip: req.ip, accountId: response.data?.auth?.constituentId, identifier: who, userAgent: req.get("user-agent") });
 
       res.status(200).json(response);
     } catch (error) {
+      if ((error as { statusCode?: number; status?: number })?.statusCode === 401 || (error as { status?: number })?.status === 401) {
+        emitSecuritySignal({ kind: "auth.login_failed", ip: req.ip, identifier: who, userAgent: req.get("user-agent") });
+      }
       next(error);
     }
   },
@@ -65,6 +73,7 @@ authRouter.post(
   validateBody(ForgotPasswordSchema),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      emitSecuritySignal({ kind: "auth.password_reset_requested", ip: req.ip, identifier: (req.Body as { email?: string })?.email });
       const response = await authHandler.forgotPassword(req.Body);
       res.status(200).json(response);
     } catch (error) {
@@ -78,6 +87,7 @@ authRouter.post(
   validateBody(ResetPasswordSchema),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      assertSignInAllowed((req.Body as { email?: string })?.email);
       const { response, accessToken } = await authHandler.resetPassword(
         req.Body,
         requestContextFrom(req),

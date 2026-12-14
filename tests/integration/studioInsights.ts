@@ -36,7 +36,10 @@ describe("YPF Studio insights and email", () => {
   async function livePost(title: string, platforms: string[] = ["instagram"], publishedDaysAgo = 1) {
     const d = await newDesign(designer, [clearAsset], title);
     const id = await makePost(designer, d.id, { title, channels: platforms.map((p) => channel(p)) });
-    await dbClient.db.update(StudioPostChannels).set({ status: "published", manualKind: null, url: "https://example.org/p", publishedAt: daysAgo(publishedDaysAgo) }).where(eq(StudioPostChannels.postId, id));
+    // Always mid-morning, so the best-times chart (6:00 to midnight) has a block for it whatever time the test runs.
+    const at = daysAgo(publishedDaysAgo);
+    at.setUTCHours(10, 0, 0, 0);
+    await dbClient.db.update(StudioPostChannels).set({ status: "published", manualKind: null, url: "https://example.org/p", publishedAt: at }).where(eq(StudioPostChannels.postId, id));
     await dbClient.db.update(StudioPosts).set({ status: "published" }).where(eq(StudioPosts.id, id));
     return id;
   }
