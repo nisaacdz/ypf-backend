@@ -34,10 +34,11 @@ export async function jobsData() {
 
 /** Runs a failed job again, only for queues on the allow-list (running them twice does no harm). */
 export async function retryJob(caller: Caller, id: string): Promise<void> {
-  const [j] = (await hasPgBoss()) ? await rows<{ name: string; state: string }>(sql`SELECT name, state FROM pgboss.job WHERE id = ${id}::uuid`) : [];
+  const [j] = (await hasPgBoss()) ? await rows<{ name: string; state: string; data: object | null }>(sql`SELECT name, state, data FROM pgboss.job WHERE id = ${id}::uuid`) : [];
   if (!j || j.state !== "failed") throw notFound("Failed job");
   if (!SAFE_RETRY_QUEUES.has(j.name)) throw new ApiError("This job isn't marked safe to retry (it may send something twice). Fix the cause first.", 409, "NOT_SAFE_TO_RETRY");
-  await jobDispatcher.client.retry(j.name, id);
+  // Send the same work again as a new job. pg-boss's own retry call isn't in the version the lockfile pins, and this works on every version.
+  await jobDispatcher.client.send(j.name, j.data ?? {});
   await auditPulse(dbClient.db, caller, "job.retried", { type: "job", id }, { queue: j.name });
 }
 
