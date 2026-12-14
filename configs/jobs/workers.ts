@@ -11,6 +11,7 @@ import { registerCoreJobs } from "@/modules/core/public";
 import { registerFinanceJobs } from "@/modules/finance/public";
 import { registerHrJobs } from "@/modules/hr/public";
 import { registerStudioAiJobs, registerStudioEmailJobs, registerStudioPublishingJobs, registerStudioVideoJobs } from "@/modules/studio/public";
+import { registerPulseDefenceJobs, registerPulseExposureJobs, registerPulseRespondJobs, registerPulseRunJobs } from "@/modules/pulse/public";
 import variables from "@/configs/env";
 
 export async function startWorkers() {
@@ -160,6 +161,10 @@ export async function startWorkers() {
   await registerStudioPublishingJobs(boss);
   await registerStudioVideoJobs(boss);
   await registerStudioEmailJobs(boss);
+  await registerPulseRunJobs(boss);
+  await registerPulseRespondJobs(boss);
+  await registerPulseExposureJobs(boss);
+  await registerPulseDefenceJobs(boss);
 
   logger.info("All job workers started and scheduled");
 }

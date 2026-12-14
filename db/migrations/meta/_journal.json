@@ -512,6 +512,48 @@
       "when": 1796552387135,
       "tag": "0072_studio_insights_email",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796552447135,
+      "tag": "0073_pulse_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796552507135,
+      "tag": "0074_pulse_run",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796552567135,
+      "tag": "0075_pulse_security",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796552627135,
+      "tag": "0076_pulse_respond",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796552687135,
+      "tag": "0077_pulse_exposure",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796552747135,
+      "tag": "0078_pulse_backup_threshold",
+      "breakpoints": true
     }
   ]
 }

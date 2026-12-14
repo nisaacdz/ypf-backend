@@ -9,6 +9,7 @@ import * as platformCore from "../../modules/core/db/schema";
 import * as financeLedger from "../../modules/finance/db/schema";
 import * as people from "../../modules/hr/db/schema";
 import * as studioSchema from "../../modules/studio/db/schema";
+import * as pulseSchema from "../../modules/pulse/db/schema";
 
 const schema = {
   ...app,
@@ -22,6 +23,7 @@ const schema = {
   ...financeLedger,
   ...people,
   ...studioSchema,
+  ...pulseSchema,
 };
 
 export default schema;

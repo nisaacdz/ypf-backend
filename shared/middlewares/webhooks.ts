@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import crypto from "crypto";
 import variables from "@/configs/env";
 import logger from "@/configs/logger";
+import { emitSecuritySignal } from "@/shared/security/signalHooks";
 
 /**
  * Verifies the HMAC-SHA512 signature on incoming Paystack webhooks.
@@ -21,6 +22,7 @@ export function verifyPaystackSignature(
 ) {
   const signature = req.headers["x-paystack-signature"];
   if (!req.body || typeof signature !== "string") {
+    emitSecuritySignal({ kind: "webhook.signature_failed", ip: req.ip, identifier: "paystack", data: { reason: "missing" } });
     return res.status(400).json({ success: false, message: "Invalid request" });
   }
 
@@ -38,6 +40,7 @@ export function verifyPaystackSignature(
     sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
 
   if (!ok) {
+    emitSecuritySignal({ kind: "webhook.signature_failed", ip: req.ip, identifier: "paystack", data: { reason: "bad_signature" } });
     logger.warn(
       {
         sourceIp: req.ip,

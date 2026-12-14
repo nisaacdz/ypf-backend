@@ -22,7 +22,7 @@ export {
   DEFAULT_BILL_POLICY,
   DEFAULT_PAYMENT_VOUCHER_POLICY,
 } from "./policies";
-export { handleTransferWebhook } from "./services/payments";
+export { handleTransferWebhook, setPayoutsFrozen, payoutsFrozen } from "./services/payments";
 export { payoutTarget } from "./services/vendors";
 export { postSystemJournal, reverseJournal } from "./services/journals";
 export type { SystemJournalInput } from "./services/journals";

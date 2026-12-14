@@ -13,7 +13,7 @@
  * attribute checks in the Pulse services, using the asset owner from the
  * asset register and CODEOWNERS.
  */
-import { CoreRoles, defineRole, definePermission, extendRole, notCreator } from "@/modules/core/public";
+import { CoreRoles, defineRole, definePermission, extendRole, notCreator, requireApprovalPin } from "@/modules/core/public";
 
 let registered = false;
 
@@ -57,6 +57,8 @@ export const PulseRoles = {
 export function registerPulsePolicies(): void {
   if (registered) return;
   registered = true;
+  // Policy changes, high-impact actions and risk acceptance are confirmed with the person's approval PIN, as in Finance and People.
+  requireApprovalPin("pulse");
 
   const P = PulsePermissions;
   definePermission({ key: P.HEALTH_READ, module: "pulse", description: "See the status board, credits, jobs and deploys" });
