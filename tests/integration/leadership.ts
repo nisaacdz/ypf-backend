@@ -63,6 +63,11 @@ describe("leadership roles", () => {
 
   beforeAll(async () => {
     [boss, alice, bob, suspended] = await Promise.all([member("boss"), member("alice"), member("bob"), member("susp", false)]);
+    // A real standing super admin in the database, as there always is in production. Without one (a
+    // fresh test database), removing the only super admin the test just made trips "at least one super admin".
+    const since = new Date(Date.now() - 86_400_000);
+    const [bossAdmin] = await dbClient.db.insert(schema.Admins).values({ constituentId: boss.id, startedAt: since }).returning({ id: schema.Admins.id });
+    await dbClient.db.insert(schema.AdminRolesAssignments).values({ adminId: bossAdmin.id, role: "SUPER_ADMIN", startedAt: since });
     superCookie = (await signIn(boss, { roles: ["ADMIN.SUPER_ADMIN"] })).cookie;
     staleCookie = (await signIn(boss, { roles: ["ADMIN.SUPER_ADMIN"], mfa: "stale" })).cookie;
     noMfaCookie = (await signIn(boss, { roles: ["ADMIN.SUPER_ADMIN"], mfa: "none" })).cookie;
