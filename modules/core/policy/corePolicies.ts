@@ -38,7 +38,9 @@ export const CoreRoles = {
  * through the role API. Remove a person's legacy role to remove them.
  */
 export const LEGACY_ROLE_BRIDGE: Record<string, string[]> = {
-  "ADMIN.SUPER_ADMIN": [CoreRoles.SECURITY_ADMIN, CoreRoles.AUDIT_VIEWER, CoreRoles.OVERSIGHT_ADMIN],
+  // "pulse.lead": the UMS super admin is also the head of Pulse (the technical team), so can do everything there.
+  // (Pulse's own two-person rules still apply: a change someone drafts or accepts is approved by someone else.)
+  "ADMIN.SUPER_ADMIN": [CoreRoles.SECURITY_ADMIN, CoreRoles.AUDIT_VIEWER, CoreRoles.OVERSIGHT_ADMIN, "pulse.lead"],
 };
 
 /**
