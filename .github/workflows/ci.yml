@@ -3,8 +3,7 @@ name: CI/CD Pipeline
 # Triggers for all your scenarios
 on:
   # Not on push to prod: the deploy workflow runs the same tests on every
-  # prod push before it deploys, and two suites on the shared test database
-  # at once clash over the same rows.
+  # prod push before it deploys.
   push:
     branches:
       - dev
@@ -20,16 +19,34 @@ jobs:
   # -----------------------------------------------
   build-and-test:
     runs-on: ubuntu-latest
-    # CI runs take turns on the shared test database. Only CI runs share this
-    # group: GitHub keeps one waiting run per group and cancels the older one,
-    # so a deploy must never be in it.
+    # CI runs take turns. Only CI runs share this group: GitHub keeps one
+    # waiting run per group and cancels the older one, so a deploy must never
+    # be in it.
     concurrency:
       group: ci-tests
       cancel-in-progress: false
     environment: "CI/CD Environment"
+    # A fresh, private Postgres for every run. The suite used to run against
+    # one shared remote database, so rows left by earlier runs (accounts,
+    # media, audit events, security signals) and runs overlapping each other
+    # broke tests that assume a clean slate, and every query paid the network.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ypf
+          POSTGRES_PASSWORD: ypf_ci
+          POSTGRES_DB: ypf_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ypf -d ypf_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
       NODE_ENV: test
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_URL: postgres://ypf:ypf_ci@localhost:5432/ypf_test
       AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}
       IMAGEKIT_PUBLIC_KEY: ${{ secrets.IMAGEKIT_PUBLIC_KEY }}
       IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
