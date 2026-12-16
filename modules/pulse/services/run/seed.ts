@@ -27,7 +27,8 @@ export function defaultServices(env: NodeJS.ProcessEnv = process.env): Def[] {
     web("studio", "Studio", "Studio", pick(variables.app.studioUrl, "https://studio.ypfafrica.org", 3300), 50, { runbook: "slow-after-release" }),
     web("pulse", "Pulse", "Pulse", pick(env.PULSE_URL, "https://pulse.ypfafrica.org", 3400), 60, { criticality: "medium", showPublic: false }),
     web("website", "Public website", "Website", pick(variables.app.websiteUrl, "https://ypfafrica.org", 3000), 70),
-    web("status", "Status page", "Pulse", pick(env.STATUS_URL, "https://status.ypfafrica.org", 3500), 80, { kind: "status", criticality: "medium", runbook: null, uptime: 99.9, p95: 800 }),
+    // Only once there is a status page to watch: set STATUS_URL when it is live. A page that does not exist yet would show as down for ever.
+    ...(env.STATUS_URL ? [web("status", "Status page", "Pulse", pick(env.STATUS_URL, env.STATUS_URL, 3500), 80, { kind: "status", criticality: "medium", runbook: null, uptime: 99.9, p95: 800 })] : []),
     { key: "postgres", name: "Database (Postgres)", app: "Platform", kind: "database", url: null, internal: true, criticality: "crown", p95: 50, uptime: 99.95, runbook: "database", position: 90, showPublic: false, checks: [{ kind: "db", primary: true }] },
     ...(variables.services.redis.url ? [{ key: "redis", name: "Cache (Redis)", app: "Platform", kind: "cache", url: null, internal: true, criticality: "high" as const, p95: 100, uptime: 99.9, runbook: null, position: 91, showPublic: false, checks: [{ kind: "redis" as const, primary: true }] }] : []),
     { key: "workers", name: "Background workers", app: "Platform", kind: "worker", url: null, internal: true, criticality: "high", p95: 600_000, uptime: 99.5, runbook: "queue-backlog", position: 92, showPublic: false, checks: [{ kind: "queue", primary: true }] },
