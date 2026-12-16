@@ -48,7 +48,7 @@ export async function requireStaff(req: Request, _res: Response, next: NextFunct
 /** Read-only oversight: the board and the UMS super admin watch the media team's work, they don't commission it. */
 const OVERSIGHT_ROLES: string[] = [CoreRoles.BOARD_MEMBER, CoreRoles.OVERSIGHT_ADMIN];
 /** Roles a UMS super admin holds only because of that legacy role (see LEGACY_ROLE_BRIDGE in core), not as staff work. */
-const SUPER_ADMIN_BRIDGE: string[] = [CoreRoles.SECURITY_ADMIN, CoreRoles.AUDIT_VIEWER, CoreRoles.OVERSIGHT_ADMIN];
+const SUPER_ADMIN_BRIDGE: string[] = [CoreRoles.SECURITY_ADMIN, CoreRoles.AUDIT_VIEWER, CoreRoles.OVERSIGHT_ADMIN, "pulse.lead"];
 
 /**
  * After requireStaff: refuses someone whose only roles are oversight roles. They can raise a request once they

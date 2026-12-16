@@ -5,7 +5,7 @@
 import express from "express";
 import request from "supertest";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import dbClient from "@/configs/db";
 import schema from "@/db/schema";
 import { AuditEvents } from "@/modules/core/db/schema";
@@ -29,7 +29,9 @@ type P = Awaited<ReturnType<typeof kit.person>>;
 let lead: P, lead2: P, analyst: P, responder: P, engineer: P, outsider: P, victim: P;
 const audited = async (action: string) => (await dbClient.db.select().from(AuditEvents).where(eq(AuditEvents.action, action))).length;
 const setRule = (key: string, mode: string) => dbClient.db.update(PulseRules).set({ mode }).where(eq(PulseRules.key, key));
-const ip = () => `203.0.113.${100 + Math.floor(Math.random() * 100)}`;
+// Unique per call (a random pick could repeat inside one run and make the tests depend on each other); stays clear of the allow-listed 248-255 range and the fixed addresses below.
+let nextIp = 10;
+const ip = () => `203.0.113.${nextIp++}`;
 const failSignals = (n: number, o: { ip?: string; accountId?: string; id?: string }) => { for (let i = 0; i < n; i++) recordSignal({ kind: "auth.login_failed", ip: o.ip, accountId: o.accountId, identifier: o.id ?? `x${i}@nowhere.test` }); return flushSignals(); };
 beforeAll(async () => {
   wireDefence();
@@ -161,7 +163,7 @@ describe("detection and automatic action", () => {
     await failSignals(25, { ip: b });
     await setRule("R2", "auto");
     await runDetection();
-    const act = (await dbClient.db.select().from(PulseActions).where(eq(PulseActions.subject, b)))[0];
+    const act = (await dbClient.db.select().from(PulseActions).where(and(eq(PulseActions.subject, b), eq(PulseActions.ruleKey, "R2"))))[0];
     expect(act).toMatchObject({ kind: "ip_block", mode: "auto", ruleKey: "R2" });
     expect(act.expiresAt!.getTime() - act.startsAt.getTime()).toBe(3_600_000);
     expect(checkAddress(b).blocked).toBe(true);
